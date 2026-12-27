@@ -1,72 +1,32 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vela_player/core/subtitles/models/subtitle_style.dart';
-import 'package:vela_player/core/subtitles/parsers/srt_parser.dart';
-import 'package:vela_player/core/subtitles/parsers/vtt_parser.dart';
-import 'package:vela_player/core/subtitles/subtitle_manager.dart';
+import 'package:subtitle_core/subtitle_core.dart';
+import 'package:vela_player/core/subtitles/subtitle_providers.dart';
 
 void main() {
-  group('Subtitle Parsers Tests', () {
-    test('SrtParser parses valid SRT cues with timestamps and speakers', () {
+  group('Unified Subtitle Workspace & Style Tests', () {
+    test('loads SRT with Arabic & English speakers and auto-assigns colors', () {
       const srtData = '''1
 00:00:01,500 --> 00:00:04,000
 [مذيع]: مرحباً بكم في نشرة الأخبار.
 
 2
 00:00:05,200 --> 00:00:08,750
-اليوم نقدم لكم أفضل مشغل ترجمة.
+Alice: <i>Hello</i> from Vela!
 ''';
 
-      final cues = SrtParser.parse(srtData);
-      expect(cues.length, equals(2));
+      final notifier = SubtitleWorkspaceNotifier();
+      notifier.loadContent(srtData, fileName: 'demo.srt');
 
-      expect(
-        cues[0].startTime,
-        equals(const Duration(seconds: 1, milliseconds: 500)),
-      );
-      expect(cues[0].endTime, equals(const Duration(seconds: 4)));
-      expect(cues[0].speaker, equals('مذيع'));
-      expect(cues[0].text, equals('مرحباً بكم في نشرة الأخبار.'));
-
-      expect(
-        cues[1].startTime,
-        equals(const Duration(seconds: 5, milliseconds: 200)),
-      );
-      expect(
-        cues[1].endTime,
-        equals(const Duration(seconds: 8, milliseconds: 750)),
-      );
-      expect(cues[1].speaker, isNull);
-      expect(cues[1].text, equals('اليوم نقدم لكم أفضل مشغل ترجمة.'));
+      expect(notifier.state.cues.length, equals(2));
+      expect(notifier.state.cues[0].speakerName, equals('مذيع'));
+      expect(notifier.state.cues[0].text, equals('مرحباً بكم في نشرة الأخبار.'));
+      expect(notifier.state.cues[1].speakerName, equals('Alice'));
+      expect(notifier.state.cues[1].rawFormatting, contains('<i>Hello</i>'));
+      expect(notifier.state.style.speakerColors.containsKey('مذيع'), isTrue);
+      expect(notifier.state.style.speakerColors.containsKey('Alice'), isTrue);
     });
 
-    test('VttParser parses WebVTT format', () {
-      const vttData = '''WEBVTT - Demo file
-
-1
-00:01.000 --> 00:03.500
-<v Alice>Hello from WebVTT!</v>
-
-2
-00:04.000 --> 00:07.000
-Enjoying the smart video player.
-''';
-
-      final cues = VttParser.parse(vttData);
-      expect(cues.length, equals(2));
-
-      expect(cues[0].startTime, equals(const Duration(seconds: 1)));
-      expect(
-        cues[0].endTime,
-        equals(const Duration(seconds: 3, milliseconds: 500)),
-      );
-      expect(cues[0].speaker, equals('Alice'));
-      expect(cues[0].text, equals('Hello from WebVTT!'));
-    });
-  });
-
-  group('SubtitleNotifier Management & Timeline Sync', () {
-    test('Active cue lookup and offset delay adjustment', () {
+    test('binary search active cue lookup and offset delay adjustment', () {
       const sample = '''1
 00:00:02,000 --> 00:00:05,000
 Cue One
@@ -76,46 +36,70 @@ Cue One
 Cue Two
 ''';
 
-      final notifier = SubtitleNotifier();
+      final notifier = SubtitleWorkspaceNotifier();
       notifier.loadContent(sample, fileName: 'test.srt');
 
-      // Before cue 1
       notifier.updatePosition(const Duration(seconds: 1));
       expect(notifier.state.activeCue, isNull);
 
-      // In cue 1
       notifier.updatePosition(const Duration(seconds: 3));
       expect(notifier.state.activeCue?.text, equals('Cue One'));
 
-      // Between cue 1 and 2
-      notifier.updatePosition(const Duration(milliseconds: 5500));
-      expect(notifier.state.activeCue, isNull);
-
-      // In cue 2
-      notifier.updatePosition(const Duration(seconds: 7));
-      expect(notifier.state.activeCue?.text, equals('Cue Two'));
-
-      // Adjust offset by +1.5s (+1500ms delay)
       notifier.adjustOffset(const Duration(milliseconds: 1500));
-      // At 7.0s - 1.5s = 5.5s (between cues)
       notifier.updatePosition(const Duration(seconds: 7));
       expect(notifier.state.activeCue, isNull);
 
-      // At 8.0s - 1.5s = 6.5s (inside Cue Two)
       notifier.updatePosition(const Duration(seconds: 8));
       expect(notifier.state.activeCue?.text, equals('Cue Two'));
     });
 
-    test('SubtitleStyle preset application', () {
-      final notifier = SubtitleNotifier();
-      expect(
-        notifier.state.style.textColor,
-        equals(SubtitleStyle.classicWhite.textColor),
-      );
+    test('preset switching, undo/redo, split, and merge work cleanly', () {
+      const sample = '''1
+00:00:01,000 --> 00:00:05,000
+One two three four
 
-      notifier.updateStyle(SubtitleStyle.animeYellow);
+2
+00:00:06,000 --> 00:00:08,000
+Five six
+''';
+
+      final notifier = SubtitleWorkspaceNotifier();
+      notifier.loadContent(sample, fileName: 'edit.srt');
+
+      notifier.applyPreset(SubtitleStyleConfig.animeGold);
       expect(notifier.state.style.fontFamily, equals('Tajawal'));
-      expect(notifier.state.style.textColor, equals(const Color(0xFFFFD54F)));
+      expect(notifier.state.style.textColorArgb, equals(0xFFFFD54F));
+
+      notifier.splitCue(notifier.state.cues.first.id);
+      expect(notifier.state.cues.length, equals(3));
+      expect(notifier.state.canUndo, isTrue);
+
+      notifier.undo();
+      expect(notifier.state.cues.length, equals(2));
+      expect(notifier.state.canRedo, isTrue);
+
+      notifier.redo();
+      expect(notifier.state.cues.length, equals(3));
+
+      notifier.mergeCueWithNext(notifier.state.cues.first.id);
+      expect(notifier.state.cues.length, equals(2));
+    });
+
+    test('SubtitleStyleConfig JSON round-trip preserves all styling options', () {
+      final orig = SubtitleStyleConfig.sunsetGradient.copyWith(
+        fontSize: 29,
+        backgroundMode: SubtitleBackgroundMode.glassBlur,
+        speakerColors: const {'Eren': 0xFF38BDF8},
+        enableKeywordHighlight: true,
+        highlightKeywords: const ['Vela', 'Attack'],
+      );
+      final restored = SubtitleStyleConfig.fromJsonString(orig.toJsonString());
+      expect(restored.fontFamily, equals(orig.fontFamily));
+      expect(restored.fontSize, equals(29));
+      expect(restored.enableGradientText, isTrue);
+      expect(restored.backgroundMode, equals(SubtitleBackgroundMode.glassBlur));
+      expect(restored.speakerColors['Eren'], equals(0xFF38BDF8));
+      expect(restored.highlightKeywords, equals(['Vela', 'Attack']));
     });
   });
 }

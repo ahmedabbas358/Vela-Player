@@ -1,14 +1,13 @@
 import 'dart:math' as math;
 
-/// Evaluates color contrast according to WCAG 2.2 AAA specifications (7:1 ratio)
-/// and computes protective outlines, drop shadows, or chroma corrections so subtitles
-/// are always effortlessly readable regardless of the underlying video frame brightness.
+/// Evaluates color contrast according to WCAG 2.2 AA (4.5:1) & AAA (7:1) specifications
+/// and computes protective outlines, drop shadows, or adaptive scrim backdrops so subtitles
+/// remain effortlessly readable across dark night, sunset, and pure-white bright scenes.
 class ReadabilityGuard {
   static const double wcagAaaMinRatio = 7.0;
   static const double wcagAaMinRatio = 4.5;
 
   /// Calculates relative luminance for an ARGB integer color (0xAARRGGBB).
-  /// Formula based on WCAG 2.2: L = 0.2126 * R + 0.7152 * G + 0.0722 * B
   static double calculateRelativeLuminance(int argb) {
     final r = (argb >> 16) & 0xFF;
     final g = (argb >> 8) & 0xFF;
@@ -21,80 +20,91 @@ class ReadabilityGuard {
           : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
     }
 
-    final linearR = sRgbToLinear(r);
-    final linearG = sRgbToLinear(g);
-    final linearB = sRgbToLinear(b);
-
-    return 0.2126 * linearR + 0.7152 * linearG + 0.0722 * linearB;
+    return 0.2126 * sRgbToLinear(r) +
+        0.7152 * sRgbToLinear(g) +
+        0.0722 * sRgbToLinear(b);
   }
 
-  /// Calculates contrast ratio between two colors: (L1 + 0.05) / (L2 + 0.05)
-  /// Returns a value between 1.0 (no contrast) and 21.0 (maximum contrast).
+  /// Calculates contrast ratio between two colors: range 1.0..21.0.
   static double calculateContrastRatio(int color1Argb, int color2Argb) {
     final l1 = calculateRelativeLuminance(color1Argb);
     final l2 = calculateRelativeLuminance(color2Argb);
-
     final lighter = math.max(l1, l2);
     final darker = math.min(l1, l2);
-
     return (lighter + 0.05) / (darker + 0.05);
   }
 
-  /// Ensures that any AI-extracted hair or eye color is made 100% readable.
-  /// If contrast against background is insufficient, protective outline and shadows are applied.
+  /// Picks pure black or pure white for maximum legibility over [backgroundArgb].
+  static int bestForegroundFor(int backgroundArgb) {
+    final lum = calculateRelativeLuminance(backgroundArgb);
+    return lum > 0.36 ? 0xFF0B0D12 : 0xFFFFFFFF;
+  }
+
+  /// Ensures that any text/character color stays crisp and WCAG-compliant against
+  /// [estimatedBackgroundArgb]. Also recommends whether an adaptive scrim is needed.
   static ReadabilityStyleSpec enforceReadability({
     required int candidateColorArgb,
-    int estimatedBackgroundArgb = 0xFF000000, // Typical dark media background
+    int estimatedBackgroundArgb = 0xFF000000,
+    double targetRatio = wcagAaaMinRatio,
   }) {
     final directContrast = calculateContrastRatio(
       candidateColorArgb,
       estimatedBackgroundArgb,
     );
 
-    // If candidate color has excellent contrast (> 7:1)
-    if (directContrast >= wcagAaaMinRatio) {
+    if (directContrast >= targetRatio) {
       return ReadabilityStyleSpec(
         primaryColorArgb: candidateColorArgb,
         outlineColorArgb: 0xFF000000,
-        outlineWidth: 2.0,
-        shadowColorArgb: 0x88000000,
-        shadowBlur: 3.0,
+        outlineWidth: 2.2,
+        shadowColorArgb: 0x99000000,
+        shadowBlur: 4.0,
         contrastRatio: directContrast,
-        isWcagAaaCompliant: true,
+        isWcagAaaCompliant: directContrast >= wcagAaaMinRatio,
+        needsAdaptiveScrim: false,
+        recommendedScrimArgb: 0x00000000,
       );
     }
 
-    // If contrast is below AAA threshold (e.g. very dark hair color on dark scene,
-    // or bright blonde on bright scene):
-    final luminance = calculateRelativeLuminance(candidateColorArgb);
+    final textLum = calculateRelativeLuminance(candidateColorArgb);
+    final bgLum = calculateRelativeLuminance(estimatedBackgroundArgb);
 
-    int adjustedPrimary = candidateColorArgb;
-    int outlineColor = 0xFF000000;
-    double outlineWidth = 3.5;
+    int outlineColor;
+    double outlineWidth;
+    bool needsScrim = false;
+    int scrimArgb = 0x00000000;
 
-    if (luminance < 0.2) {
-      // Very dark hair (e.g. black/dark brown): brighten slightly or add white/silver outline
+    if (textLum < 0.22) {
       outlineColor = 0xFFFFFFFF;
-      outlineWidth = 2.5;
+      outlineWidth = 2.8;
+      if (bgLum < 0.15) {
+        needsScrim = true;
+        scrimArgb = 0x99FFFFFF;
+      }
     } else {
-      // Bright color (e.g. blonde, yellow, white, cyan): bold dark border
       outlineColor = 0xFF000000;
       outlineWidth = 3.8;
+      if (bgLum > 0.45) {
+        needsScrim = true;
+        scrimArgb = 0xA607090F;
+      }
     }
 
     final effectiveContrast = calculateContrastRatio(
-      adjustedPrimary,
+      candidateColorArgb,
       outlineColor,
     );
 
     return ReadabilityStyleSpec(
-      primaryColorArgb: adjustedPrimary,
+      primaryColorArgb: candidateColorArgb,
       outlineColorArgb: outlineColor,
       outlineWidth: outlineWidth,
-      shadowColorArgb: 0xAA000000,
-      shadowBlur: 5.0,
-      contrastRatio: effectiveContrast,
+      shadowColorArgb: textLum < 0.22 ? 0x99FFFFFF : 0xCC000000,
+      shadowBlur: 6.0,
+      contrastRatio: math.max(directContrast, effectiveContrast),
       isWcagAaaCompliant: effectiveContrast >= wcagAaaMinRatio,
+      needsAdaptiveScrim: needsScrim,
+      recommendedScrimArgb: scrimArgb,
     );
   }
 }
@@ -108,6 +118,8 @@ class ReadabilityStyleSpec {
   final double shadowBlur;
   final double contrastRatio;
   final bool isWcagAaaCompliant;
+  final bool needsAdaptiveScrim;
+  final int recommendedScrimArgb;
 
   const ReadabilityStyleSpec({
     required this.primaryColorArgb,
@@ -117,11 +129,17 @@ class ReadabilityStyleSpec {
     required this.shadowBlur,
     required this.contrastRatio,
     required this.isWcagAaaCompliant,
+    this.needsAdaptiveScrim = false,
+    this.recommendedScrimArgb = 0x00000000,
   });
 
   String get primaryColorHex =>
-      '#${primaryColorArgb.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+      '#${(primaryColorArgb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
   String get outlineColorHex =>
-      '#${outlineColorArgb.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+      '#${(outlineColorArgb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  String get ratingLabel => isWcagAaaCompliant
+      ? 'AAA'
+      : (contrastRatio >= ReadabilityGuard.wcagAaMinRatio ? 'AA' : 'منخفض');
 }

@@ -1,410 +1,291 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/downloads/download_manager.dart';
 import '../../../player/presentation/video_player_screen.dart';
 import '../../domain/models/download_task.dart';
-import '../../domain/models/network_share.dart';
 
-/// Network Hub Screen:
-/// Unified gateway for SMB (NAS), WebDAV, SFTP, DLNA/UPnP, and HTTP/HLS streaming
-/// with background Download Manager.
-class NetworkHubScreen extends StatefulWidget {
+/// Working Network Hub: direct HTTP/HLS/DASH streaming launcher + real background HTTP downloader.
+class NetworkHubScreen extends ConsumerStatefulWidget {
   const NetworkHubScreen({super.key});
 
   @override
-  State<NetworkHubScreen> createState() => _NetworkHubScreenState();
+  ConsumerState<NetworkHubScreen> createState() => _NetworkHubScreenState();
 }
 
-class _NetworkHubScreenState extends State<NetworkHubScreen>
+class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  final TextEditingController _urlController = TextEditingController();
-
-  final List<NetworkShare> _shares = [
-    const NetworkShare(
-      id: 'nas_1',
-      name: 'Home NAS (Synology SMB)',
-      protocol: NetworkProtocol.smb,
-      host: '192.168.1.100',
-      port: 445,
-      path: '/video/Anime',
-      username: 'media_user',
-      secureStorageKey: 'sec_nas_1',
-      isConnected: true,
-    ),
-    const NetworkShare(
-      id: 'cloud_1',
-      name: 'Nextcloud Media (WebDAV)',
-      protocol: NetworkProtocol.webdav,
-      host: 'cloud.example.com',
-      port: 443,
-      path: '/remote.php/dav/files/user/Movies',
-      username: 'ahmed',
-      secureStorageKey: 'sec_cloud_1',
-      isConnected: false,
-    ),
-  ];
-
-  final List<DownloadTask> _downloads = [
-    DownloadTask(
-      id: 'dl_1',
-      title: 'Tears of Steel (4K Sci-Fi Short).mp4',
-      remoteUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-      localDestinationPath: '/storage/emulated/0/Movies/TearsOfSteel.mp4',
-      bytesDownloaded: 384000000,
-      totalBytes: 540000000,
-      speedKbps: 4200.0,
-      status: DownloadStatus.downloading,
-      wifiOnly: true,
-      createdAt: DateTime.now().subtract(const Duration(minutes: 5)),
-    ),
-  ];
+  final TextEditingController _urlCtrl = TextEditingController();
+  final TextEditingController _titleCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
   }
 
   @override
   void dispose() {
     _tabController.dispose();
-    _urlController.dispose();
+    _urlCtrl.dispose();
+    _titleCtrl.dispose();
     super.dispose();
   }
 
-  void _playStreamUrl(String url) {
-    if (url.trim().isEmpty) return;
+  void _streamUrl() {
+    final url = _urlCtrl.text.trim();
+    if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أدخل رابط بث صحيح يبدأ بـ https:// أو http://'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+    final title = _titleCtrl.text.trim().isNotEmpty
+        ? _titleCtrl.text.trim()
+        : 'بث مباشر';
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => VideoPlayerScreen(
-          videoPath: url.trim(),
-          videoTitle: 'بث شبكي مباشر',
-        ),
+        builder: (_) => VideoPlayerScreen(videoPath: url, videoTitle: title),
       ),
     );
   }
 
+  Future<void> _downloadUrl() async {
+    final url = _urlCtrl.text.trim();
+    if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أدخل رابط ملف مباشر صحيح للتنزيل'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+    final fallbackName = Uri.tryParse(url)?.pathSegments.lastWhere(
+          (s) => s.isNotEmpty,
+          orElse: () => 'video.mp4',
+        ) ??
+        'video.mp4';
+    final title = _titleCtrl.text.trim().isNotEmpty
+        ? _titleCtrl.text.trim()
+        : fallbackName;
+    await ref.read(downloadManagerProvider.notifier).startDownload(
+          url: url,
+          title: title,
+        );
+    _tabController.animateTo(1);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final downloads = ref.watch(downloadManagerProvider);
+
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A10),
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF14141E),
-        elevation: 0,
-        title: const Row(
-          children: [
-            Icon(Icons.hub_rounded, color: AppColors.primary, size: 22),
-            SizedBox(width: 8),
-            Text(
-              'مركز الشبكات والتنزيل (Network Hub)',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ],
+        title: const Text(
+          'البث المباشر والتنزيلات',
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
         bottom: TabBar(
           controller: _tabController,
-          indicatorColor: AppColors.primary,
-          indicatorWeight: 3,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white54,
-          tabs: const [
-            Tab(icon: Icon(Icons.dns_outlined), text: 'خوادم الشبكة'),
-            Tab(icon: Icon(Icons.download_rounded), text: 'التنزيلات'),
-            Tab(icon: Icon(Icons.link_rounded), text: 'بث مباشر'),
+          indicatorColor: AppColors.accent,
+          labelColor: AppColors.accent,
+          unselectedLabelColor: AppColors.textSecondary,
+          tabs: [
+            const Tab(icon: Icon(Icons.link_rounded), text: 'بث أو تنزيل رابط'),
+            Tab(
+              icon: const Icon(Icons.download_rounded),
+              text: 'التنزيلات (${downloads.length})',
+            ),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildSharesTab(),
-          _buildDownloadsTab(),
-          _buildDirectStreamTab(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSharesTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        // Add Server Button
-        ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.primary,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          icon: const Icon(Icons.add_circle_outline_rounded),
-          label: const Text(
-            'إضافة خادم جديد (SMB / WebDAV / SFTP / DLNA)',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          onPressed: _showAddShareDialog,
-        ),
-        const SizedBox(height: 16),
-
-        // Shares List
-        ..._shares.map((share) => _buildShareCard(share)),
-      ],
-    );
-  }
-
-  Widget _buildShareCard(NetworkShare share) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF181824),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: share.isConnected
-              ? Colors.greenAccent.withValues(alpha: 0.4)
-              : Colors.white10,
-        ),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.primary.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(share.protocol.icon, color: AppColors.primaryLight),
-        ),
-        title: Text(
-          share.name,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: 14,
-          ),
-        ),
-        subtitle: Text(
-          '${share.protocol.displayName} • ${share.host}',
-          style: const TextStyle(color: Colors.white54, fontSize: 11),
-        ),
-        trailing: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: share.isConnected
-                ? Colors.green.withValues(alpha: 0.2)
-                : Colors.white10,
-            foregroundColor: share.isConnected
-                ? Colors.greenAccent
-                : Colors.white70,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-          child: Text(share.isConnected ? 'متصل' : 'اتصال'),
-          onPressed: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('جارٍ فحص الاتصال بـ ${share.name}...')),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDownloadsTab() {
-    if (_downloads.isEmpty) {
-      return const Center(
-        child: Text(
-          'لا توجد تنزيلات جارية حالياً.',
-          style: TextStyle(color: Colors.white54),
-        ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _downloads.length,
-      itemBuilder: (context, i) {
-        final task = _downloads[i];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFF181824),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          ListView(
+            padding: const EdgeInsets.all(16),
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.downloading_rounded,
-                    color: AppColors.accent,
-                    size: 20,
+              TextField(
+                controller: _urlCtrl,
+                decoration: InputDecoration(
+                  labelText: 'رابط الفيديو أو البث (MP4 / MKV / HLS .m3u8 / DASH .mpd)',
+                  hintText: 'https://example.com/movie.mp4',
+                  prefixIcon: const Icon(Icons.link_rounded, color: AppColors.accent),
+                  filled: true,
+                  fillColor: AppColors.surfaceVariant,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      task.title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Text(
-                    task.progressPercentage,
-                    style: const TextStyle(
-                      color: AppColors.accent,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: task.progressFraction,
-                backgroundColor: Colors.white12,
-                valueColor: const AlwaysStoppedAnimation<Color>(
-                  AppColors.accent,
-                ),
-                minHeight: 4,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '${(task.speedKbps / 1024).toStringAsFixed(1)} MB/s • واي فاي فقط',
-                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+              TextField(
+                controller: _titleCtrl,
+                decoration: InputDecoration(
+                  labelText: 'اسم اختياري للعرض والحفظ',
+                  filled: true,
+                  fillColor: AppColors.surfaceVariant,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
                   ),
-                  Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(
-                          Icons.pause_rounded,
-                          color: Colors.white70,
-                          size: 20,
-                        ),
-                        onPressed: () {},
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.cancel_outlined,
-                          color: Colors.redAccent,
-                          size: 18,
-                        ),
-                        onPressed: () {},
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('تشغيل مباشر'),
+                      onPressed: _streamUrl,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent,
+                        side: const BorderSide(color: AppColors.accent),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                    ],
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('تنزيل للجهاز'),
+                      onPressed: _downloadUrl,
+                    ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.hairline),
+                ),
+                child: const Text(
+                  'ملاحظة هندسية: تشغيل روابط HTTP/HTTPS وHLS وDASH والتنزيل المباشر فعّال 100%. دعم SMB/WebDAV/SFTP الأصلي سيكون ضمن ملحق شبكات مستقل مستقبلاً.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildDirectStreamTab() {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'بث رابط فيديو أو صوتي مباشر',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'يدعم روابط MP4، MKV، HLS (.m3u8)، وDASH (.mpd) مع فك تشفير عتادي فوري.',
-            style: TextStyle(color: Colors.white54, fontSize: 12),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _urlController,
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: 'https://example.com/video/stream.m3u8',
-              hintStyle: const TextStyle(color: Colors.white30),
-              filled: true,
-              fillColor: const Color(0xFF181824),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Colors.white24),
-              ),
-              prefixIcon: const Icon(Icons.link, color: AppColors.primary),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+          downloads.isEmpty
+              ? const Center(
+                  child: Text(
+                    'لا توجد تنزيلات حالياً.',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: downloads.length,
+                  itemBuilder: (_, i) {
+                    final task = downloads[i];
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    task.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                                Text(
+                                  task.status == DownloadStatus.completed
+                                      ? 'مكتمل ✓'
+                                      : (task.status == DownloadStatus.failed
+                                          ? 'فشل'
+                                          : task.progressPercentage),
+                                  style: TextStyle(
+                                    color: task.status == DownloadStatus.completed
+                                        ? AppColors.success
+                                        : (task.status == DownloadStatus.failed
+                                            ? AppColors.error
+                                            : AppColors.accent),
+                                    fontWeight: FontWeight.bold,
+                                    fontFamily: 'monospace',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                              value: task.totalBytes > 0
+                                  ? task.progressFraction
+                                  : (task.status == DownloadStatus.completed ? 1.0 : null),
+                              color: AppColors.accent,
+                              backgroundColor: Colors.white12,
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Text(
+                                  '${(task.speedKbps / 1024).toStringAsFixed(2)} MB/s',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const Spacer(),
+                                if (task.status == DownloadStatus.completed)
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                    label: const Text('تشغيل'),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => VideoPlayerScreen(
+                                            videoPath: task.localDestinationPath,
+                                            videoTitle: task.title,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                if (task.status == DownloadStatus.downloading)
+                                  TextButton(
+                                    onPressed: () => ref
+                                        .read(downloadManagerProvider.notifier)
+                                        .cancelDownload(task.id),
+                                    child: const Text('إلغاء'),
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, size: 18),
+                                  onPressed: () => ref
+                                      .read(downloadManagerProvider.notifier)
+                                      .removeTask(task.id),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-              icon: const Icon(Icons.play_arrow_rounded, size: 22),
-              label: const Text(
-                'بدء التشغيل المباشر الآن',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: () => _playStreamUrl(_urlController.text),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAddShareDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF181824),
-        title: const Text(
-          'إضافة خادم شبكة جديد',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: const [
-            Text(
-              'اختر البروتوكول وأدخل بيانات الاتصال. تُحفظ كلمات المرور مشفرة في Secure Storage بأمان تام.',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            child: const Text('إلغاء'),
-            onPressed: () => Navigator.pop(context),
-          ),
-          ElevatedButton(
-            child: const Text('إضافة'),
-            onPressed: () => Navigator.pop(context),
-          ),
         ],
       ),
     );

@@ -14,7 +14,6 @@
 - [ ] Modifies subtitle parsing or rendering (`subtitle_core`)
 - [ ] Modifies media player engine or gesture handlers (`player`)
 - [ ] Modifies AI Gateway contracts or models (`ai`)
-- [ ] Modifies billing or entitlement validation
 - [ ] No regression on offline playback capabilities
 
 ## Checklist

@@ -1,13 +1,16 @@
+import '../formatting/bidi_and_line_balancer.dart';
+import '../formatting/rich_text_parser.dart';
 import '../models/unified_subtitle_cue.dart';
 
 /// High-performance parser for WebVTT (.vtt) subtitle files.
-/// Includes support for UTF-8 BOM, voice tags, and flexible timestamp formats.
+/// Preserves inline tags (`<i>`, `<b>`, `<u>`, `<c.color>`), voice tags `<v Speaker>`,
+/// cue alignment hints, UTF-8 BOM, and flexible timestamps.
 class VttParser {
   static final RegExp _timingRegex = RegExp(
-    r'(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})\.(\d{1,4})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})\.(\d{1,4})',
+    r'(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})\.(\d{1,4})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})\.(\d{1,4})(.*)',
   );
 
-  /// Parses raw WebVTT content string into a list of [UnifiedSubtitleCue].
+  /// Parses raw WebVTT content string into a chronologically sorted list of [UnifiedSubtitleCue].
   static List<UnifiedSubtitleCue> parse(String content) {
     if (content.isEmpty) return [];
 
@@ -26,8 +29,11 @@ class VttParser {
       final lines = block.trim().split('\n');
       if (lines.isEmpty) continue;
 
-      // Skip WEBVTT header block
-      if (lines.first.startsWith('WEBVTT') || lines.first.startsWith('NOTE')) {
+      final first = lines.first.trim();
+      if (first.startsWith('WEBVTT') ||
+          first.startsWith('NOTE') ||
+          first.startsWith('STYLE') ||
+          first.startsWith('REGION')) {
         continue;
       }
 
@@ -55,26 +61,41 @@ class VttParser {
       final endS = int.parse(match.group(7)!);
       final endMs = _normalizeMillis(match.group(8)!);
 
+      final settings = match.group(9) ?? '';
+      int? alignment;
+      if (settings.contains('line:0') || settings.contains('line:10%')) {
+        alignment = 8; // Top center
+      }
+
       final startTime =
           (startH * 3600000) + (startM * 60000) + (startS * 1000) + startMs;
       final endTime = (endH * 3600000) + (endM * 60000) + (endS * 1000) + endMs;
 
       final textLines = lines.sublist(timeLineIndex + 1);
       final rawText = textLines.join('\n').trim();
+      if (rawText.isEmpty) continue;
 
-      // Extract voice tag <v Speaker>
       String? speaker;
-      String cleanText = rawText;
+      String workingText = rawText;
 
       final vttVoiceMatch =
-          RegExp(r'<v\s+([^>]+)>(.*)', dotAll: true).firstMatch(rawText);
+          RegExp(r'^<v(?:\.[^ >]+)?\s+([^>]+)>(.*)$', dotAll: true)
+              .firstMatch(rawText);
       if (vttVoiceMatch != null) {
         speaker = vttVoiceMatch.group(1)?.trim();
-        cleanText = vttVoiceMatch.group(2)?.trim() ?? rawText;
+        workingText = (vttVoiceMatch.group(2) ?? rawText)
+            .replaceAll('</v>', '')
+            .trim();
       }
 
-      // Strip remaining WebVTT tags (e.g. <c.color>, <b>, <timestamp>)
-      cleanText = cleanText.replaceAll(RegExp(r'<[^>]*>'), '');
+      // Normalize WebVTT class tags like <c.yellow>...</c> to <font color="yellow">...</font>
+      workingText = workingText.replaceAllMapped(
+        RegExp(r'<c\.([A-Za-z]+)>([^<]*)</c>', caseSensitive: false),
+        (m) => '<font color="${m.group(1)}">${m.group(2)}</font>',
+      );
+
+      final cleanText = RichTextParser.stripTags(workingText);
+      if (cleanText.isEmpty) continue;
 
       cues.add(
         UnifiedSubtitleCue(
@@ -84,13 +105,16 @@ class VttParser {
           endMs: endTime,
           text: cleanText,
           speakerName: speaker,
-          rawFormatting: rawText != cleanText ? rawText : null,
+          rawFormatting: workingText != cleanText ? workingText : null,
+          alignment: alignment,
+          isSfxOrMusic: BidiAndLineBalancer.isSfxOrMusicCue(cleanText),
         ),
       );
 
       indexCounter++;
     }
 
+    cues.sort((a, b) => a.startMs.compareTo(b.startMs));
     return cues;
   }
 

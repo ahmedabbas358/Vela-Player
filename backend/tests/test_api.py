@@ -78,10 +78,3 @@ def test_subtitle_project_lifecycle():
     assert list_res.status_code == 200
     assert len(list_res.json()) >= 1
 
-
-def test_billing_entitlements():
-    res = client.get("/api/v1/billing/entitlements")
-    assert res.status_code == 200
-    data = res.json()
-    assert data["tier"].upper() in ["FREE", "PLUS", "PRO"]
-    assert "features" in data

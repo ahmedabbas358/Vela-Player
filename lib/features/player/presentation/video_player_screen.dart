@@ -1,17 +1,23 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:player/player.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/library/library_repository.dart';
 import '../../../core/player/player_service.dart';
-import '../../../core/subtitles/subtitle_manager.dart';
+import '../../../core/preferences/app_preferences.dart';
+import '../../../core/preferences/settings_provider.dart';
+import '../../../core/subtitles/subtitle_file_io.dart';
+import '../../../core/subtitles/subtitle_providers.dart';
 import '../../subtitles/presentation/subtitle_overlay.dart';
 import '../../subtitles/presentation/subtitle_studio_sheet.dart';
+import '../../subtitles/presentation/subtitle_timeline_panel.dart';
 import 'widgets/audio_enhancement_sheet.dart';
 import 'widgets/diagnostic_hud_overlay.dart';
 import 'widgets/player_settings_sheet.dart';
@@ -36,66 +42,282 @@ class VideoPlayerScreen extends ConsumerStatefulWidget {
 
 class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   late final PlayerService _playerService;
+  final FocusNode _focusNode = FocusNode();
   bool _showControls = true;
   bool _showDiagnosticHud = false;
   bool _showSubtitleTimeline = false;
   Timer? _controlsTimer;
-
-  // Gesture indicators
-  double? _volumeIndicator;
-  double? _brightnessIndicator;
-  Duration? _seekDragTarget;
+  Timer? _progressSaveTimer;
   Timer? _indicatorDismissTimer;
 
-  // Kids lock tap unlock tracker
+  double? _volumeIndicator;
+  double? _brightnessIndicator;
+  Duration? _seekIndicator;
+  int _quarterTurns = 0;
+  bool _loopEnabled = false;
+  Timer? _sleepTimer;
+  DateTime? _sleepDeadline;
   int _kidsLockTapCount = 0;
   Timer? _kidsLockResetTimer;
 
   @override
   void initState() {
     super.initState();
-    _playerService = PlayerService();
+    final settings = ref.read(appSettingsProvider);
+    _showDiagnosticHud = settings.showDiagnosticHud;
+    final initialDecoder =
+        settings.hardwareDecoding ? DecoderMode.hw : DecoderMode.sw;
+    _playerService = PlayerService(initialDecoder: initialDecoder);
+    _playerService.setSoftLimiter(settings.softKneeLimiter);
+    if (settings.nightModeDrc) _playerService.toggleNightMode();
     _playerService.addListener(_onPlayerStateChanged);
     _initPlayer();
   }
 
   Future<void> _initPlayer() async {
-    await _playerService.openFile(widget.videoPath, title: widget.videoTitle);
-    await _playerService.play();
+    final settings = ref.read(appSettingsProvider);
+    Duration? resumeAt;
+    try {
+      final prefs = ref.read(appPreferencesProvider);
+      if (settings.autoResume) {
+        resumeAt = prefs.getResumePosition(widget.videoPath);
+      }
+      final savedRate = prefs.lastPlaybackRate;
+      if (savedRate != 1.0) {
+        await _playerService.setPlaybackRate(savedRate);
+      }
+    } catch (_) {}
+
+    final title =
+        widget.videoTitle ?? widget.videoPath.split(RegExp(r'[/\\]')).last;
+    ref.read(libraryProvider.notifier).addOrPlay(
+          pathOrUrl: widget.videoPath,
+          title: title,
+        );
+
+    await _playerService.openFile(
+      widget.videoPath,
+      title: title,
+      startAt: resumeAt,
+    );
 
     if (widget.initialSubtitlePath != null) {
-      _loadSubtitleFromFile(widget.initialSubtitlePath!);
+      await _loadSubtitleFile(widget.initialSubtitlePath!);
+    } else if (settings.autoLoadCompanionSub) {
+      final companions =
+          await SubtitleFileIo.findCompanionSubtitles(widget.videoPath);
+      if (companions.isNotEmpty && mounted) {
+        await _loadSubtitleFile(companions.first.path, silent: false);
+      }
     }
 
+    _progressSaveTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _persistPlaybackProgress(),
+    );
     _startControlsTimer();
   }
 
-  void _onPlayerStateChanged() {
-    if (mounted) {
+  void _persistPlaybackProgress() {
+    final s = _playerService.state;
+    if (s.position.inSeconds <= 0) return;
+    try {
       ref
-          .read(subtitleProvider.notifier)
-          .updatePosition(_playerService.state.position);
-      setState(() {});
+          .read(appPreferencesProvider)
+          .setResumePosition(widget.videoPath, s.position);
+    } catch (_) {}
+    ref.read(libraryProvider.notifier).updateProgress(
+          widget.videoPath,
+          s.position.inMilliseconds,
+          s.duration.inMilliseconds,
+        );
+  }
+
+  void _onPlayerStateChanged() {
+    if (!mounted) return;
+    final s = _playerService.state;
+    if (_loopEnabled && s.isCompleted) {
+      _playerService.seek(Duration.zero);
+      _playerService.play();
     }
+    ref.read(subtitleWorkspaceProvider.notifier).updatePosition(s.position);
+    setState(() {});
+  }
+
+  Future<void> _loadSubtitleFile(String path, {bool silent = false}) async {
+    final ok = await ref
+        .read(subtitleWorkspaceProvider.notifier)
+        .loadFromFilePath(path);
+    if (!mounted || silent) return;
+    final ws = ref.read(subtitleWorkspaceProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'تم تحميل ${ws.fileName} (${ws.cues.length} سطر • ${ws.encodingName})'
+              : (ws.lastError ?? 'تعذّر تحميل ملف الترجمة'),
+        ),
+        backgroundColor: ok ? AppColors.surfaceElevated : AppColors.error,
+      ),
+    );
+  }
+
+  Future<void> _pickExternalSubtitle({bool asSecondary = false}) async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: SubtitleFileIo.supportedExtensions,
+    );
+    if (files.isEmpty || files.first.path == null) return;
+    if (asSecondary) {
+      final loaded = await SubtitleFileIo.readSubtitleFile(files.first.path!);
+      if (loaded != null && mounted) {
+        ref
+            .read(subtitleWorkspaceProvider.notifier)
+            .loadSecondaryContent(loaded.content, fileName: loaded.fileName);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم تحميل الترجمة الثانوية: ${loaded.fileName}')),
+        );
+      }
+      return;
+    }
+    await _loadSubtitleFile(files.first.path!);
+  }
+
+  void _showTrackAndSubtitleMenu() {
+    final s = _playerService.state;
+    final ws = ref.read(subtitleWorkspaceProvider);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.65,
+        maxChildSize: 0.9,
+        minChildSize: 0.4,
+        expand: false,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'الترجمة والأسطر والمسارات',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  icon: const Icon(Icons.upload_file_rounded, size: 17),
+                  label: const Text('تحميل ملف ترجمة'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _pickExternalSubtitle();
+                  },
+                ),
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.layers_outlined, size: 17),
+                  label: const Text('ترجمة ثانوية (مزدوجة)'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _pickExternalSubtitle(asSecondary: true);
+                  },
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.palette_outlined, size: 17),
+                  label: const Text('تلوين وخطوط'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    SubtitleStudioSheet.show(
+                      context,
+                      onCaptureCurrentFrame: _captureLiveFrame,
+                    );
+                  },
+                ),
+              ],
+            ),
+            if (ws.hasCues) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    'الملف: ${ws.fileName ?? ''} (${ws.cues.length} سطر)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (ws.secondaryCues.isNotEmpty)
+                    TextButton(
+                      onPressed: () {
+                        ref
+                            .read(subtitleWorkspaceProvider.notifier)
+                            .clearSecondarySubtitles();
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('إزالة الثانوية'),
+                    ),
+                ],
+              ),
+              SizedBox(
+                height: 240,
+                child: SubtitleTimelinePanel(
+                  onSeekToCue: (pos) {
+                    _playerService.seek(pos);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ),
+            ],
+            if (s.internalSubtitleTracks.isNotEmpty) ...[
+              const Divider(height: 24),
+              const Text(
+                'ترجمات مدمجة داخل الفيديو',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              for (final t in s.internalSubtitleTracks)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.closed_caption,
+                    color: s.selectedSubtitleTrack == t
+                        ? AppColors.accent
+                        : AppColors.textMuted,
+                  ),
+                  title: Text(t.title ?? t.language ?? t.id),
+                  trailing: s.selectedSubtitleTrack == t
+                      ? const Icon(Icons.check, color: AppColors.accent)
+                      : null,
+                  onTap: () {
+                    _playerService.setSubtitleTrack(t);
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _startControlsTimer() {
     _controlsTimer?.cancel();
     _controlsTimer = Timer(const Duration(seconds: 4), () {
       if (mounted && _playerService.state.isPlaying) {
-        setState(() {
-          _showControls = false;
-        });
+        setState(() => _showControls = false);
       }
     });
   }
 
   void _toggleControls() {
     if (_playerService.state.isKidsLocked) return;
-
-    setState(() {
-      _showControls = !_showControls;
-    });
+    setState(() => _showControls = !_showControls);
     if (_showControls) {
       _startControlsTimer();
     } else {
@@ -103,81 +325,187 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     }
   }
 
-  Future<void> _loadSubtitleFromFile(String path) async {
-    try {
-      final fileName = path.split(RegExp(r'[/\\]')).last;
-      final content = await _readSubtitleContent(path);
-      if (content != null) {
-        ref
-            .read(subtitleProvider.notifier)
-            .loadContent(content, fileName: fileName);
-      }
-    } catch (e) {
+  void _resetIndicatorTimer() {
+    _indicatorDismissTimer?.cancel();
+    _indicatorDismissTimer = Timer(const Duration(milliseconds: 1100), () {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تعذر تحميل ملف الترجمة: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        setState(() {
+          _volumeIndicator = null;
+          _brightnessIndicator = null;
+          _seekIndicator = null;
+        });
       }
-    }
+    });
   }
 
-  Future<String?> _readSubtitleContent(String path) async {
-    final file = File(path);
-    if (!await file.exists()) return null;
-
-    final bytes = await file.readAsBytes();
-    try {
-      return String.fromCharCodes(bytes);
-    } catch (_) {
-      return await file.readAsString();
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      _playerService.playOrPause();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      _playerService.seekRelative(const Duration(seconds: 10));
+      setState(() => _seekIndicator = _playerService.state.position);
+      _resetIndicatorTimer();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      _playerService.seekRelative(const Duration(seconds: -10));
+      setState(() => _seekIndicator = _playerService.state.position);
+      _resetIndicatorTimer();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      _playerService.setVolume(_playerService.state.volume + 10);
+      setState(() => _volumeIndicator = _playerService.state.volume);
+      _resetIndicatorTimer();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      _playerService.setVolume(_playerService.state.volume - 10);
+      setState(() => _volumeIndicator = _playerService.state.volume);
+      _resetIndicatorTimer();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.keyC) {
+      ref.read(subtitleWorkspaceProvider.notifier).toggleVisibility();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.keyG) {
+      ref
+          .read(subtitleWorkspaceProvider.notifier)
+          .adjustOffset(const Duration(milliseconds: -100));
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.keyH) {
+      ref
+          .read(subtitleWorkspaceProvider.notifier)
+          .adjustOffset(const Duration(milliseconds: 100));
+      return KeyEventResult.handled;
     }
-  }
-
-  Future<void> _pickExternalSubtitle() async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['srt', 'vtt', 'ass', 'ssa', 'sub'],
-    );
-
-    if (files.isNotEmpty && files.first.path != null) {
-      await _loadSubtitleFromFile(files.first.path!);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تم تحميل الترجمة: ${files.first.name}'),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      }
-    }
+    return KeyEventResult.ignored;
   }
 
   @override
   void dispose() {
+    _persistPlaybackProgress();
     _controlsTimer?.cancel();
+    _progressSaveTimer?.cancel();
     _indicatorDismissTimer?.cancel();
     _kidsLockResetTimer?.cancel();
+    _sleepTimer?.cancel();
+    _focusNode.dispose();
     _playerService.removeListener(_onPlayerStateChanged);
     _playerService.dispose();
     super.dispose();
   }
 
-  String _formatDuration(Duration duration) {
-    final hours = duration.inHours;
-    final minutes = duration.inMinutes.remainder(60);
-    final seconds = duration.inSeconds.remainder(60);
-
-    if (hours > 0) {
-      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-    } else {
-      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  Future<Uint8List?> _captureLiveFrame() async {
+    try {
+      return await _playerService.player.screenshot();
+    } catch (_) {
+      return null;
     }
   }
 
-  BoxFit _getAspectBoxFit(VideoAspectMode mode) {
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    if (minutes <= 0) {
+      setState(() => _sleepDeadline = null);
+      return;
+    }
+    setState(() {
+      _sleepDeadline = DateTime.now().add(Duration(minutes: minutes));
+    });
+    _sleepTimer = Timer(Duration(minutes: minutes), () {
+      if (mounted) {
+        _playerService.pause();
+        setState(() => _sleepDeadline = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('مؤقّت النوم: تم إيقاف التشغيل تلقائياً.')),
+        );
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('تم ضبط مؤقّت النوم على $minutes دقيقة.')),
+    );
+  }
+
+  void _showMorePlayerActions() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'أدوات المشغل المتقدمة',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.screen_rotation_rounded, color: AppColors.accent),
+                title: Text('تدوير الفيديو (الحالي: ${_quarterTurns * 90}°)'),
+                onTap: () {
+                  setState(() => _quarterTurns = (_quarterTurns + 1) % 4);
+                  Navigator.pop(ctx);
+                },
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.loop_rounded, color: AppColors.accent),
+                title: const Text('تكرار المقطع تلقائياً (Loop)'),
+                value: _loopEnabled,
+                onChanged: (v) {
+                  setState(() => _loopEnabled = v);
+                  Navigator.pop(ctx);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.bedtime_outlined, color: AppColors.amberHighlight),
+                title: Text(
+                  _sleepDeadline == null
+                      ? 'مؤقّت النوم'
+                      : 'مؤقّت النوم (${_sleepDeadline!.difference(DateTime.now()).inMinutes + 1} د متبقية)',
+                ),
+                trailing: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final m in [0, 15, 30, 60])
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(m == 0 ? 'إيقاف' : '${m}m'),
+                        onPressed: () {
+                          _setSleepTimer(m);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded, color: AppColors.primaryLight),
+                title: const Text('إعدادات فك التشفير والأبعاد وقفل الأطفال'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  PlayerSettingsSheet.show(context, _playerService);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '${h.toString().padLeft(2, '0')}:$m:$s' : '$m:$s';
+  }
+
+  BoxFit _fitFor(VideoAspectMode mode) {
     switch (mode) {
       case VideoAspectMode.fit:
         return BoxFit.contain;
@@ -194,134 +522,207 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final pState = _playerService.state;
-    final subState = ref.watch(subtitleProvider);
+    final ws = ref.watch(subtitleWorkspaceProvider);
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 1. Core Media Player View with Dynamic Aspect Ratio Scaling
-          Center(
-            child: FittedBox(
-              fit: _getAspectBoxFit(pState.aspectMode),
-              child: SizedBox(
-                width: pState.aspectMode == VideoAspectMode.ratio16x9
-                    ? 1920
-                    : (pState.aspectMode == VideoAspectMode.ratio21x9
-                          ? 2560
-                          : MediaQuery.of(context).size.width),
-                height: pState.aspectMode == VideoAspectMode.ratio16x9
-                    ? 1080
-                    : (pState.aspectMode == VideoAspectMode.ratio21x9
-                          ? 1080
-                          : MediaQuery.of(context).size.height),
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 1. Video surface with real dynamic rotation support
+            Center(
+              child: RotatedBox(
+                quarterTurns: _quarterTurns,
                 child: Video(
                   controller: _playerService.controller,
                   controls: NoVideoControls,
+                  fit: _fitFor(pState.aspectMode),
                 ),
               ),
             ),
-          ),
 
-          // 2. Interactive Subtitle Overlay Layer
-          const SubtitleOverlay(),
+            // 2. Gesture layer (behind interactive draggable subtitle!)
+            if (!pState.isKidsLocked) _buildGestureLayer(pState),
 
-          // 3. Gesture Detector Layer (Double tap seek, volume/brightness/scrubbing, 2.0x long press)
-          if (!pState.isKidsLocked) _buildGestureLayer(pState),
-
-          // 4. Center Gesture HUD Indicators (Volume / Seek / 2.0x Speed Boost)
-          _buildGestureIndicators(pState),
-
-          // 5. Controls Overlay (Top Bar & Bottom Scrubber)
-          if (!pState.isKidsLocked)
-            AnimatedOpacity(
-              opacity: _showControls ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 250),
-              child: IgnorePointer(
-                ignoring: !_showControls,
-                child: _buildControlsUI(pState, subState),
+            // 3. Soft brightness dimming simulation layer
+            if (_brightnessIndicator != null && _brightnessIndicator! < 0.5)
+              IgnorePointer(
+                child: Container(
+                  color: Colors.black.withValues(
+                    alpha: (0.5 - _brightnessIndicator!) * 1.2,
+                  ),
+                ),
               ),
+
+            // 4. Flagship Smart Subtitle Overlay (draggable + HUD dodging)
+            SubtitleOverlay(
+              enableDrag: !pState.isKidsLocked,
+              hudVisible: _showControls || _showSubtitleTimeline,
             ),
 
-          // 6. Kids Lock Floating Unlock Button
-          if (pState.isKidsLocked) _buildKidsLockOverlay(),
-
-          // 7. Developer Diagnostic HUD Mode ("Stats for Nerds")
-          if (_showDiagnosticHud)
-            DiagnosticHudOverlay(
-              playerService: _playerService,
-              onClose: () => setState(() => _showDiagnosticHud = false),
-            ),
-
-          // 8. Live Interactive Subtitle Timeline Scrubber Bar
-          if (_showSubtitleTimeline)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: _showControls ? 96 : 24,
-              child: SubtitleTimelineScrubberBar(
-                onClose: () => setState(() => _showSubtitleTimeline = false),
-                onOpenAutoSync: () => SubtitleQuickOffsetDialog.show(context),
+            // 5. Buffering spinner
+            if (pState.isBuffering)
+              const IgnorePointer(
+                child: Center(
+                  child: CircularProgressIndicator(color: AppColors.accent),
+                ),
               ),
-            ),
-        ],
+
+            // 6. Real error state overlay with retry
+            if (pState.errorMessage != null)
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AppColors.error.withValues(alpha: 0.6)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: AppColors.error,
+                        size: 40,
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'تعذّر تشغيل هذا المقطع',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        pState.errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('رجوع'),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('إعادة المحاولة'),
+                            onPressed: () => _playerService.openFile(
+                              widget.videoPath,
+                              title: widget.videoTitle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // 7. Gesture Indicators
+            _buildGestureIndicators(pState),
+
+            // 8. Controls HUD
+            if (!pState.isKidsLocked)
+              AnimatedOpacity(
+                opacity: _showControls ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 220),
+                child: IgnorePointer(
+                  ignoring: !_showControls,
+                  child: _buildControlsOverlay(pState, ws),
+                ),
+              ),
+
+            // 9. Kids Lock badge
+            if (pState.isKidsLocked) _buildKidsLockBadge(),
+
+            // 10. Real Telemetry HUD
+            if (_showDiagnosticHud)
+              DiagnosticHudOverlay(
+                playerService: _playerService,
+                subtitleCueCount: ws.cues.length,
+                subtitleOffsetMs: ws.offset.inMilliseconds,
+                subtitleEncoding: ws.encodingName,
+                onClose: () => setState(() => _showDiagnosticHud = false),
+              ),
+
+            // 11. Live Subtitle Timeline Sync Scrubber
+            if (_showSubtitleTimeline)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: _showControls ? 108 : 24,
+                child: SubtitleTimelineScrubberBar(
+                  onClose: () => setState(() => _showSubtitleTimeline = false),
+                  onOpenAutoSync: () => SubtitleQuickOffsetDialog.show(context),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildGestureLayer(PlayerStateData pState) {
+    final settings = ref.read(appSettingsProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final screenWidth = constraints.maxWidth;
-        final screenHeight = constraints.maxHeight;
-
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _toggleControls,
-          // Long press 2.0x speed boost
           onLongPressStart: (_) => _playerService.startSpeedBoost(),
           onLongPressEnd: (_) => _playerService.endSpeedBoost(),
           onDoubleTapDown: (details) {
             final x = details.localPosition.dx;
-            if (x < screenWidth * 0.35) {
-              // Double tap left: Rewind 10s
-              final newPos = pState.position - const Duration(seconds: 10);
-              _playerService.seek(
-                newPos < Duration.zero ? Duration.zero : newPos,
-              );
-              _showSeekHUD(-10);
-            } else if (x > screenWidth * 0.65) {
-              // Double tap right: Forward 10s
-              final newPos = pState.position + const Duration(seconds: 10);
-              _playerService.seek(
-                newPos > pState.duration ? pState.duration : newPos,
-              );
-              _showSeekHUD(10);
+            if (x < w * 0.35) {
+              _playerService.seekRelative(const Duration(seconds: -10));
+              setState(() => _seekIndicator = _playerService.state.position);
+              _resetIndicatorTimer();
+            } else if (x > w * 0.65) {
+              _playerService.seekRelative(const Duration(seconds: 10));
+              setState(() => _seekIndicator = _playerService.state.position);
+              _resetIndicatorTimer();
             } else {
-              // Double tap center: Play / Pause
               _playerService.playOrPause();
             }
           },
+          onHorizontalDragUpdate: settings.gestureSeekEnabled
+              ? (details) {
+                  final deltaMs = (details.primaryDelta ?? 0) * 140;
+                  _playerService.seekRelative(Duration(milliseconds: deltaMs.round()));
+                  setState(() => _seekIndicator = _playerService.state.position);
+                  _resetIndicatorTimer();
+                }
+              : null,
           onVerticalDragUpdate: (details) {
             final x = details.localPosition.dx;
-            final delta = -details.primaryDelta! / screenHeight;
-
-            if (x < screenWidth * 0.5) {
-              // Left half: Brightness
+            final delta = -(details.primaryDelta ?? 0) / h;
+            if (x < w * 0.5 && settings.gestureBrightnessEnabled) {
               setState(() {
-                _brightnessIndicator = ((_brightnessIndicator ?? 0.5) + delta)
-                    .clamp(0.0, 1.0);
+                _brightnessIndicator =
+                    ((_brightnessIndicator ?? 0.5) + delta).clamp(0.05, 1.0);
               });
               _resetIndicatorTimer();
-            } else {
-              // Right half: Volume (with 200% Audio Boost support!)
-              final currentVol = pState.volume;
-              final newVol = (currentVol + (delta * 150)).clamp(0.0, 200.0);
-              _playerService.setVolume(newVol);
-              setState(() {
-                _volumeIndicator = newVol;
-              });
+            } else if (x >= w * 0.5 && settings.gestureVolumeEnabled) {
+              final nextVol = (pState.volume + delta * 180).clamp(0.0, 200.0);
+              _playerService.setVolume(nextVol);
+              setState(() => _volumeIndicator = nextVol);
               _resetIndicatorTimer();
             }
           },
@@ -331,149 +732,105 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     );
   }
 
-  void _showSeekHUD(int secondsDelta) {
-    setState(() {
-      _seekDragTarget = _playerService.state.position;
-    });
-    _resetIndicatorTimer();
-  }
-
-  void _resetIndicatorTimer() {
-    _indicatorDismissTimer?.cancel();
-    _indicatorDismissTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (mounted) {
-        setState(() {
-          _volumeIndicator = null;
-          _brightnessIndicator = null;
-          _seekDragTarget = null;
-        });
-      }
-    });
-  }
-
   Widget _buildGestureIndicators(PlayerStateData pState) {
     return Stack(
       children: [
-        // 2.0X Speed Boost Floating Badge at top
         if (pState.isSpeedBoosted)
           Align(
             alignment: Alignment.topCenter,
             child: Container(
-              margin: const EdgeInsets.only(top: 60),
+              margin: const EdgeInsets.only(top: 64),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                color: AppColors.accent.withValues(alpha: 0.9),
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.accent.withValues(alpha: 0.5),
-                    blurRadius: 16,
-                    spreadRadius: 2,
-                  ),
-                ],
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(999),
               ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.bolt_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 6),
+                  Icon(Icons.bolt_rounded, color: Colors.black, size: 18),
+                  SizedBox(width: 4),
                   Text(
-                    '2.0X تسريع فوري (Fast-Forward)',
+                    '2.0× تسريع فوري',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: Colors.black,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
                     ),
                   ),
                 ],
               ),
             ),
           ),
-
-        // Center HUD for Volume / Brightness / Seek
         if (_volumeIndicator != null ||
             _brightnessIndicator != null ||
-            _seekDragTarget != null)
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.8),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: (_volumeIndicator != null && _volumeIndicator! > 100.0)
-                      ? AppColors.accent
-                      : Colors.white24,
-                  width: (_volumeIndicator != null && _volumeIndicator! > 100.0)
-                      ? 2
-                      : 1,
+            _seekIndicator != null)
+          IgnorePointer(
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.8),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white24),
                 ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_volumeIndicator != null) ...[
-                    Icon(
-                      _volumeIndicator! == 0
-                          ? Icons.volume_off
-                          : (_volumeIndicator! > 100
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_volumeIndicator != null) ...[
+                      Icon(
+                        _volumeIndicator! == 0
+                            ? Icons.volume_off_rounded
+                            : (_volumeIndicator! > 100
                                 ? Icons.offline_bolt_rounded
-                                : Icons.volume_up),
-                      color: _volumeIndicator! > 100
-                          ? AppColors.accent
-                          : AppColors.primaryLight,
-                      size: 40,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _volumeIndicator! > 100
-                          ? 'مضخم الصوت: ${_volumeIndicator!.toInt()}%'
-                          : 'الصوت: ${_volumeIndicator!.toInt()}%',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                                : Icons.volume_up_rounded),
                         color: _volumeIndicator! > 100
                             ? AppColors.accent
-                            : Colors.white,
+                            : AppColors.primaryLight,
+                        size: 34,
                       ),
-                    ),
-                    if (_volumeIndicator! > 100)
-                      const Text(
-                        '⚡ +12dB Audio Boost',
-                        style: TextStyle(color: AppColors.accent, fontSize: 11),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${_volumeIndicator!.toInt()}%',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
                       ),
+                    ],
+                    if (_brightnessIndicator != null) ...[
+                      const Icon(
+                        Icons.brightness_6_rounded,
+                        color: AppColors.amberHighlight,
+                        size: 34,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${(_brightnessIndicator! * 100).round()}%',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ],
+                    if (_seekIndicator != null) ...[
+                      const Icon(
+                        Icons.fast_forward_rounded,
+                        color: AppColors.accent,
+                        size: 34,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _formatDuration(_seekIndicator!),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
                   ],
-                  if (_brightnessIndicator != null) ...[
-                    const Icon(
-                      Icons.brightness_6,
-                      color: Colors.amber,
-                      size: 40,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'السطوع: ${(_brightnessIndicator! * 100).toInt()}%',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
-                  if (_seekDragTarget != null) ...[
-                    const Icon(
-                      Icons.fast_forward,
-                      color: AppColors.primaryLight,
-                      size: 40,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _formatDuration(_seekDragTarget!),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
           ),
@@ -481,10 +838,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     );
   }
 
-  Widget _buildKidsLockOverlay() {
+  Widget _buildKidsLockBadge() {
     return Positioned(
-      top: 48,
-      right: 20,
+      top: 44,
+      right: 16,
       child: GestureDetector(
         onTap: () {
           _kidsLockTapCount++;
@@ -492,46 +849,26 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
           _kidsLockResetTimer = Timer(const Duration(seconds: 2), () {
             _kidsLockTapCount = 0;
           });
-
           if (_kidsLockTapCount >= 2) {
             _playerService.setKidsLocked(false);
             _kidsLockTapCount = 0;
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('تم إلغاء قفل الأطفال بنجاح'),
-                backgroundColor: AppColors.primary,
-                duration: Duration(seconds: 2),
-              ),
-            );
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('اضغط مرة أخرى لإلغاء القفل'),
-                backgroundColor: Colors.amber,
-                duration: Duration(milliseconds: 900),
-              ),
-            );
           }
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.75),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.amberAccent),
+            color: Colors.black87,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: AppColors.amberHighlight),
           ),
           child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.lock_rounded, color: Colors.amberAccent, size: 18),
-              SizedBox(width: 8),
+              Icon(Icons.lock_rounded, color: AppColors.amberHighlight, size: 17),
+              SizedBox(width: 6),
               Text(
-                'قفل الأطفال مفعل (انقر مرتين)',
-                style: TextStyle(
-                  color: Colors.amberAccent,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                ),
+                'قفل الأطفال (انقر مرتين للإلغاء)',
+                style: TextStyle(color: AppColors.amberHighlight, fontSize: 12),
               ),
             ],
           ),
@@ -540,324 +877,235 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     );
   }
 
-  Widget _buildControlsUI(PlayerStateData pState, SubtitleState subState) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        // Top Bar
-        Container(
-          padding: const EdgeInsets.only(
-            top: 40,
-            left: 16,
-            right: 16,
-            bottom: 12,
-          ),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.black87, Colors.transparent],
+  Widget _buildControlsOverlay(
+    PlayerStateData pState,
+    SubtitleWorkspaceState ws,
+  ) {
+    final maxMs = pState.duration.inMilliseconds.toDouble();
+    final curMs = pState.position.inMilliseconds.toDouble();
+
+    return SafeArea(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          // Top Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.black87, Colors.transparent],
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              Expanded(
-                child: Text(
-                  pState.currentMediaTitle ?? 'Vela Player',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
-              ),
-
-              // Decoder badge (HW / HW+ / SW)
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: AppColors.primary, width: 0.5),
-                ),
-                child: Text(
-                  pState.decoderMode.name.toUpperCase(),
-                  style: const TextStyle(
-                    color: AppColors.primaryLight,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 11,
-                  ),
-                ),
-              ),
-
-              // Audio Enhancement Studio (Equalizer + 200% Boost + Night Mode)
-              IconButton(
-                tooltip: 'استوديو الصوتيات والمعادل',
-                icon: Icon(
-                  Icons.graphic_eq_rounded,
-                  color: pState.isAudioBoosted
-                      ? AppColors.accent
-                      : AppColors.primaryLight,
-                ),
-                onPressed: () =>
-                    AudioEnhancementSheet.show(context, _playerService),
-              ),
-
-              // Player Settings (Aspect, Decoder, A-B, Kids Lock)
-              IconButton(
-                tooltip: 'إعدادات المشغل وفك الترميز',
-                icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                onPressed: () =>
-                    PlayerSettingsSheet.show(context, _playerService),
-              ),
-
-              // Open Subtitle Studio button
-              IconButton(
-                tooltip: 'استوديو تنسيق الترجمة',
-                icon: const Icon(
-                  Icons.palette_outlined,
-                  color: AppColors.primaryLight,
-                ),
-                onPressed: () => SubtitleStudioSheet.show(context),
-              ),
-
-              // Subtitle Sync Offset dialog
-              IconButton(
-                tooltip: 'مزامنة الترجمة',
-                icon: const Icon(Icons.sync, color: Colors.amber),
-                onPressed: () => SubtitleQuickOffsetDialog.show(context),
-              ),
-
-              // Live Subtitle Timeline Scrubber Toggle
-              IconButton(
-                tooltip: 'شريط توقيت الترجمة الحي',
-                icon: Icon(
-                  Icons.linear_scale_rounded,
-                  color: _showSubtitleTimeline
-                      ? AppColors.primary
-                      : Colors.white70,
-                ),
-                onPressed: () => setState(
-                  () => _showSubtitleTimeline = !_showSubtitleTimeline,
-                ),
-              ),
-
-              // Pick external subtitle
-              IconButton(
-                tooltip: 'تحميل ملف ترجمة خارجي',
-                icon: const Icon(Icons.subtitles_outlined, color: Colors.white),
-                onPressed: _pickExternalSubtitle,
-              ),
-
-              // Developer Diagnostic HUD Button ("Stats for Nerds")
-              IconButton(
-                tooltip: 'شاشة تشخيص المطورين (Stats for Nerds)',
-                icon: Icon(
-                  Icons.terminal_rounded,
-                  color: _showDiagnosticHud
-                      ? Colors.greenAccent
-                      : Colors.white70,
-                ),
-                onPressed: () =>
-                    setState(() => _showDiagnosticHud = !_showDiagnosticHud),
-              ),
-            ],
-          ),
-        ),
-
-        // Bottom Controls Bar
-        Container(
-          padding: const EdgeInsets.only(
-            bottom: 24,
-            left: 16,
-            right: 16,
-            top: 12,
-          ),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: [Colors.black87, Colors.transparent],
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Scrubber Slider
-              Row(
-                children: [
-                  Text(
-                    _formatDuration(pState.position),
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 4.0,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 7.0,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        pState.currentMediaTitle ?? 'Vela Player',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14.5,
                         ),
-                        activeTrackColor: AppColors.primary,
-                        inactiveTrackColor: Colors.white24,
-                        thumbColor: AppColors.primaryLight,
                       ),
+                      if (ws.fileName != null)
+                        Text(
+                          'ترجمة: ${ws.fileName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: AppColors.accent,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'التلوين وهويات الشخصيات والتقاط الإطار',
+                  icon: const Icon(Icons.palette_rounded, color: AppColors.accent),
+                  onPressed: () => SubtitleStudioSheet.show(
+                    context,
+                    onCaptureCurrentFrame: _captureLiveFrame,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'مزامنة الترجمة',
+                  icon: const Icon(Icons.sync_rounded, color: AppColors.amberHighlight),
+                  onPressed: () => setState(
+                    () => _showSubtitleTimeline = !_showSubtitleTimeline,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'الصوت والمعادل 200%',
+                  icon: Icon(
+                    Icons.graphic_eq_rounded,
+                    color: pState.isAudioBoosted
+                        ? AppColors.accent
+                        : Colors.white,
+                  ),
+                  onPressed: () =>
+                      AudioEnhancementSheet.show(context, _playerService),
+                ),
+                IconButton(
+                  tooltip: 'المزيد (تدوير، نوم، تكرار، قفل)',
+                  icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+                  onPressed: _showMorePlayerActions,
+                ),
+                IconButton(
+                  tooltip: 'بيانات البث الحقيقية',
+                  icon: Icon(
+                    Icons.terminal_rounded,
+                    color: _showDiagnosticHud
+                        ? AppColors.accentNeon
+                        : Colors.white70,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showDiagnosticHud = !_showDiagnosticHud),
+                ),
+              ],
+            ),
+          ),
+
+          // Bottom Transport Bar
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [Colors.black87, Colors.transparent],
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      _formatDuration(pState.position),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                    Expanded(
                       child: Slider(
-                        value: pState.duration.inMilliseconds > 0
-                            ? pState.position.inMilliseconds
-                                  .clamp(0, pState.duration.inMilliseconds)
-                                  .toDouble()
-                            : 0.0,
-                        max: pState.duration.inMilliseconds.toDouble() > 0
-                            ? pState.duration.inMilliseconds.toDouble()
-                            : 1.0,
-                        onChanged: (value) {
-                          _playerService.seek(
-                            Duration(milliseconds: value.toInt()),
-                          );
+                        value: maxMs > 0 ? curMs.clamp(0.0, maxMs) : 0.0,
+                        max: maxMs > 0 ? maxMs : 1.0,
+                        onChanged: (v) {
+                          _playerService
+                              .seek(Duration(milliseconds: v.toInt()));
                         },
                       ),
                     ),
-                  ),
-                  Text(
-                    _formatDuration(pState.duration),
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ],
-              ),
-
-              // Playback controls row
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Play/Pause button and Speed selector
-                  Row(
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          pState.isPlaying
-                              ? Icons.pause_circle_filled
-                              : Icons.play_circle_filled,
-                          size: 38,
-                          color: AppColors.primaryLight,
-                        ),
-                        onPressed: () => _playerService.playOrPause(),
+                    Text(
+                      _formatDuration(pState.duration),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
                       ),
-                      const SizedBox(width: 8),
-                      // Playback Speed chip
-                      PopupMenuButton<double>(
-                        initialValue: pState.playbackRate,
-                        tooltip: 'سرعة التشغيل',
-                        onSelected: (rate) =>
-                            _playerService.setPlaybackRate(rate),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceElevated,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${pState.playbackRate}x',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                        itemBuilder: (context) =>
-                            [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0].map((
-                              rate,
-                            ) {
-                              return PopupMenuItem(
-                                value: rate,
-                                child: Text('${rate}x'),
-                              );
-                            }).toList(),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.replay_10_rounded, size: 26),
+                      onPressed: () => _playerService
+                          .seekRelative(const Duration(seconds: -10)),
+                    ),
+                    IconButton(
+                      iconSize: 42,
+                      color: AppColors.accent,
+                      icon: Icon(
+                        pState.isPlaying
+                            ? Icons.pause_circle_filled_rounded
+                            : Icons.play_circle_filled_rounded,
                       ),
-
-                      if (pState.abRepeat.isActive)
-                        Container(
-                          margin: const EdgeInsets.only(right: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.accent.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppColors.accent),
-                          ),
-                          child: const Text(
-                            'A-B تكرار',
-                            style: TextStyle(
-                              color: AppColors.accent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-
-                  // Subtitle visibility toggle & active file name
-                  Row(
-                    children: [
-                      if (subState.fileName != null)
-                        Container(
-                          margin: const EdgeInsets.only(right: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white10,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            subState.fileName!,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.textSecondary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      IconButton(
-                        tooltip: subState.isVisible
-                            ? 'إخفاء الترجمة'
-                            : 'إظهار الترجمة',
-                        icon: Icon(
-                          subState.isVisible
-                              ? Icons.closed_caption
-                              : Icons.closed_caption_disabled,
-                          color: subState.isVisible
-                              ? AppColors.primaryLight
-                              : Colors.white38,
-                        ),
-                        onPressed: () {
+                      onPressed: () => _playerService.playOrPause(),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.forward_10_rounded, size: 26),
+                      onPressed: () => _playerService
+                          .seekRelative(const Duration(seconds: 10)),
+                    ),
+                    const SizedBox(width: 4),
+                    PopupMenuButton<double>(
+                      tooltip: 'سرعة التشغيل',
+                      onSelected: (rate) {
+                        _playerService.setPlaybackRate(rate);
+                        try {
                           ref
-                              .read(subtitleProvider.notifier)
-                              .toggleVisibility();
-                        },
+                              .read(appPreferencesProvider)
+                              .setLastPlaybackRate(rate);
+                        } catch (_) {}
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${pState.playbackRate}x',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+                      itemBuilder: (_) => [
+                        0.5,
+                        0.75,
+                        1.0,
+                        1.25,
+                        1.5,
+                        1.75,
+                        2.0,
+                        2.5,
+                        3.0,
+                      ]
+                          .map((r) => PopupMenuItem(value: r, child: Text('${r}x')))
+                          .toList(),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'قائمة الأسطر والمسارات',
+                      icon: const Icon(Icons.subtitles_outlined),
+                      onPressed: _showTrackAndSubtitleMenu,
+                    ),
+                    IconButton(
+                      tooltip: ws.isVisible ? 'إخفاء الترجمة' : 'إظهار الترجمة',
+                      icon: Icon(
+                        ws.isVisible
+                            ? Icons.closed_caption_rounded
+                            : Icons.closed_caption_disabled_rounded,
+                        color: ws.isVisible ? AppColors.accent : Colors.white38,
+                      ),
+                      onPressed: () => ref
+                          .read(subtitleWorkspaceProvider.notifier)
+                          .toggleVisibility(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

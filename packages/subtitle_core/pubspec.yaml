@@ -1,6 +1,6 @@
 name: subtitle_core
 description: High-performance pure Dart subtitle parsing, Unified Subtitle Model, health repair heuristics, and timeline synchronization.
-version: 1.0.0
+version: 2026.1.0
 publish_to: none
 
 environment:

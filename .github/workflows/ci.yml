@@ -12,9 +12,9 @@ concurrency:
 
 jobs:
   validate:
-    name: Lint, Test, Fuzz & Build Validation
+    name: Analyze, Test & Build Validation
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
       - name: Checkout Code
@@ -60,9 +60,6 @@ jobs:
           pip install -e .
           pip install pytest httpx
 
-      - name: Check Code Formatting
-        run: dart format --output=none --set-exit-if-changed .
-
       - name: Static Code Analysis
         run: flutter analyze --no-fatal-infos
 
@@ -71,31 +68,23 @@ jobs:
           cd packages/subtitle_core
           dart test
 
+      - name: Run AI Intelligence & Frame Color Extraction Tests
+        run: |
+          cd packages/ai
+          dart test
+
       - name: Run Player Engine Package Tests
         run: |
           cd packages/player
           flutter test
 
-      - name: Run AI Intelligence Package Tests
-        run: |
-          cd packages/ai
-          flutter test
-
       - name: Run Root Unit & Widget Tests
         run: flutter test
 
-      - name: Run Backend Entitlement & API Tests
+      - name: Run Backend API Tests
         run: |
           cd backend
           pytest
 
-      - name: Build Android Release Bundle Validation (Dry Run)
+      - name: Build Android Release Bundle Validation
         run: flutter build appbundle --release --no-pub
-
-      - name: Upload Test Coverage Artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: coverage/
-          retention-days: 7

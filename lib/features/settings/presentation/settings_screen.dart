@@ -1,10 +1,19 @@
+import 'package:ai/ai.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:subtitle_core/subtitle_core.dart';
 
+import '../../../core/backup/backup_service.dart';
+import '../../../core/characters/character_repository.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../billing/presentation/subscription_sheet.dart';
+import '../../../core/library/playlist_repository.dart';
+import '../../../core/preferences/app_preferences.dart';
+import '../../../core/preferences/settings_provider.dart';
+import '../../../core/subtitles/subtitle_providers.dart';
 
-/// Grouped, searchable, and resettable Settings Screen according to Section 26 of Master Engineering Plan.
+/// Persisted, searchable, 100% subscription-free Settings Screen covering:
+/// Playback, Audio, Subtitles, AI & Character Recognition, Gestures, Providers,
+/// Appearance (Dark/Light + RTL/LTR), Backup/Restore, and Version Info (v2026.1.0).
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -14,365 +23,410 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _addonUrlController;
   String _searchQuery = '';
 
-  // Playback Settings State
-  String _enginePreference = 'Media3 (Recommended)';
-  bool _hardwareDecoding = true;
-  bool _audioFocusHandling = true;
-  bool _autoResume = true;
-
-  // Subtitles State
-  String _defaultSubtitleLang = 'العربية (Arabic)';
-  bool _autoHealthScan = true;
-  bool _dualSubtitles = false;
-
-  // AI & Privacy State
-  bool _localOnlyAiMode = true;
-  String _aiProvider = 'Local Quantized (On-Device)';
-
-  // Audio Lab State
-  bool _softKneeLimiter = true;
-  bool _nightModeDrc = false;
-  bool _replayGain = true;
-  bool _audioPassthrough = false;
-
-  // Network State
-  bool _wifiOnlyDownloads = true;
-  String _cacheSizeMb = '512 MB';
-
-  // Advanced State
-  bool _diagnosticHud = false;
+  @override
+  void initState() {
+    super.initState();
+    _addonUrlController = TextEditingController(
+      text: ref.read(appSettingsProvider).customStremioAddonUrl,
+    );
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _addonUrlController.dispose();
     super.dispose();
   }
 
-  void _resetAllSettings() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('إعادة ضبط الإعدادات؟'),
-        content: const Text(
-          'سيتم استعادة كافة الخيارات الافتراضية للمشغل، الترجمة، والصوت.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () {
-              setState(() {
-                _enginePreference = 'Media3 (Recommended)';
-                _hardwareDecoding = true;
-                _audioFocusHandling = true;
-                _autoResume = true;
-                _defaultSubtitleLang = 'العربية (Arabic)';
-                _autoHealthScan = true;
-                _dualSubtitles = false;
-                _localOnlyAiMode = true;
-                _aiProvider = 'Local Quantized (On-Device)';
-                _softKneeLimiter = true;
-                _nightModeDrc = false;
-                _replayGain = true;
-                _audioPassthrough = false;
-                _wifiOnlyDownloads = true;
-                _cacheSizeMb = '512 MB';
-                _diagnosticHud = false;
-              });
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('تمت استعادة الإعدادات الافتراضية بنجاح.'),
-                ),
-              );
-            },
-            child: const Text(
-              'إعادة الضبط',
-              style: TextStyle(color: Colors.white),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  bool _matchesSearch(String title, String subtitle) {
+  bool _matches(String title, String subtitle) {
     if (_searchQuery.isEmpty) return true;
     final q = _searchQuery.toLowerCase();
     return title.toLowerCase().contains(q) ||
         subtitle.toLowerCase().contains(q);
   }
 
+  Future<void> _editProviderKey(SubtitleProviderId id, String current) async {
+    final ctrl = TextEditingController(text: current);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('مفتاح API — ${id.displayName}'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            hintText: 'ألصق المفتاح هنا (اتركه فارغاً للحذف)',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('حفظ محلياً'),
+          ),
+        ],
+      ),
+    );
+    if (saved != null) {
+      await ref.read(subtitleProviderKeysProvider.notifier).setKey(id, saved);
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final prefs = ref.read(appPreferencesProvider);
+      final ws = ref.read(subtitleWorkspaceProvider);
+      final chars = ref.read(characterRepositoryProvider);
+      final pls = ref.read(playlistsProvider);
+      final json = VelaBackupService.createBackupJson(
+        activeStyle: ws.style,
+        customPresets: ws.customPresets,
+        characters: chars,
+        playlists: pls,
+        prefs: prefs,
+      );
+      final file = await VelaBackupService.saveBackupToFile(json);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم حفظ النسخة الاحتياطية: ${file.path}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('تعذّر إنشاء النسخة الاحتياطية: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmReset() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إعادة ضبط الإعدادات؟'),
+        content: const Text(
+          'ستُستعاد جميع خيارات المشغل والصوت ومظهر الترجمة للافتراضي (لن تُحذف شخصياتك أو مكتبتك).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('إعادة ضبط', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await ref.read(appSettingsProvider.notifier).resetAll();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تمت استعادة الإعدادات الافتراضية.')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appSettingsProvider);
+    final n = ref.read(appSettingsProvider.notifier);
+    final keys = ref.watch(subtitleProviderKeysProvider);
+
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: const Text(
-          'إعدادات Vela Player',
+          'الإعدادات',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
           IconButton(
-            tooltip: 'إعادة ضبط كافة الإعدادات',
+            tooltip: 'إعادة ضبط الإعدادات',
             icon: const Icon(Icons.restart_alt_rounded),
-            onPressed: _resetAllSettings,
+            onPressed: _confirmReset,
           ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Search Field
           TextField(
             controller: _searchController,
-            onChanged: (val) => setState(() => _searchQuery = val.trim()),
+            onChanged: (v) => setState(() => _searchQuery = v.trim()),
             decoration: InputDecoration(
-              hintText:
-                  'البحث في الإعدادات (تشغيل، ترجمة، ذكاء اصطناعي، صوت)...',
-              prefixIcon: const Icon(
-                Icons.search,
-                color: AppColors.primaryLight,
-              ),
+              hintText: 'بحث في الإعدادات ومواقع الترجمة...',
+              prefixIcon: const Icon(Icons.search, color: AppColors.accent),
               filled: true,
-              fillColor: AppColors.surface,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(14),
                 borderSide: BorderSide.none,
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Subscription Tier Banner
-          _buildSubscriptionBanner(),
-          const SizedBox(height: 20),
-
-          // 1. Playback Section
-          _buildSectionHeader(
-            '1. خيارات التشغيل (Playback)',
-            Icons.play_circle_outline,
-          ),
-          if (_matchesSearch('محرك التشغيل المفضل', 'Engine Preference'))
-            _buildDropdownTile(
-              title: 'محرك التشغيل المفضل',
-              subtitle: 'اختر المحرك الأساسي لفك التشفير وعرض الفيديو',
-              value: _enginePreference,
-              items: const [
-                'Media3 (Recommended)',
-                'libmpv (Anime & Complex ASS)',
-                'LibVLC (Legacy Formats)',
-              ],
-              onChanged: (v) => setState(() => _enginePreference = v!),
-            ),
-          if (_matchesSearch('تسريع العتاد', 'Hardware Decoding'))
-            SwitchListTile(
-              title: const Text('تسريع العتاد (Hardware Decoding)'),
-              subtitle: const Text(
-                'استخدام معالج الرسوميات لتوفير استهلاك الطاقة ورفع السلاسة',
+          // Open & Free Identity Banner with real logo
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.24),
+                  AppColors.accent.withValues(alpha: 0.14),
+                ],
               ),
-              value: _hardwareDecoding,
-              onChanged: (v) => setState(() => _hardwareDecoding = v),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.glassBorder),
             ),
-          if (_matchesSearch('التركيز الصوتي', 'Audio Focus'))
-            SwitchListTile(
-              title: const Text('التركيز الصوتي التلقائي (Audio Focus)'),
-              subtitle: const Text(
-                'خفض الصوت مؤقتاً عند ورود مكالمات أو إشعارات',
-              ),
-              value: _audioFocusHandling,
-              onChanged: (v) => setState(() => _audioFocusHandling = v),
-            ),
-          if (_matchesSearch('استئناف المشاهدة', 'Resume Playback'))
-            SwitchListTile(
-              title: const Text('استئناف موضع المشاهدة تلقائياً'),
-              subtitle: const Text(
-                'العودة التلقائية لآخر ثانية تمت مشاهدتها لكل فيديو',
-              ),
-              value: _autoResume,
-              onChanged: (v) => setState(() => _autoResume = v),
-            ),
-
-          const Divider(color: Colors.white10, height: 32),
-
-          // 2. Subtitles Section
-          _buildSectionHeader(
-            '2. منظومة الترجمة (Subtitles)',
-            Icons.subtitles_outlined,
-          ),
-          if (_matchesSearch(
-            'لغة الترجمة الافتراضية',
-            'Default Subtitle Language',
-          ))
-            _buildDropdownTile(
-              title: 'اللغة الافتراضية',
-              subtitle: 'لغة الترجمة المفضلة عند فتح أي وسائط جديدة',
-              value: _defaultSubtitleLang,
-              items: const [
-                'العربية (Arabic)',
-                'English',
-                '日本語 (Japanese)',
-                'Français',
-                'Español',
-              ],
-              onChanged: (v) => setState(() => _defaultSubtitleLang = v!),
-            ),
-          if (_matchesSearch('فحص صحة الترجمة', 'Health Scan'))
-            SwitchListTile(
-              title: const Text('فحص صحة الترجمة التلقائي (Health Scan)'),
-              subtitle: const Text(
-                'اكتشاف التداخلات الزمنية، الومضات القصيرة، والأوقات السالبة',
-              ),
-              value: _autoHealthScan,
-              onChanged: (v) => setState(() => _autoHealthScan = v),
-            ),
-          if (_matchesSearch('ترجمة ثنائية', 'Dual Subtitles'))
-            SwitchListTile(
-              title: const Text('الترجمة الثنائية المتزامنة (Dual Subtitles)'),
-              subtitle: const Text('عرض لغتين في وقت واحد للأغراض التعليمية'),
-              value: _dualSubtitles,
-              onChanged: (v) => setState(() => _dualSubtitles = v),
-            ),
-
-          const Divider(color: Colors.white10, height: 32),
-
-          // 3. AI & Privacy Section
-          _buildSectionHeader(
-            '3. الذكاء الاصطناعي والخصوصية (AI & Privacy)',
-            Icons.psychology_outlined,
-          ),
-          if (_matchesSearch('المعالجة المحلية فقط', 'Local-Only Mode'))
-            SwitchListTile(
-              title: const Text('وضع المعالجة المحلية فقط (Local-First)'),
-              subtitle: const Text(
-                'منع رفع أي بيانات أو ملفات إلى السحابة وتشغيل النماذج محلياً',
-              ),
-              value: _localOnlyAiMode,
-              onChanged: (v) => setState(() => _localOnlyAiMode = v),
-            ),
-          if (_matchesSearch('مزود الذكاء الاصطناعي', 'AI Provider'))
-            _buildDropdownTile(
-              title: 'مزود الذكاء الاصطناعي',
-              subtitle: 'النموذج المستخدم لضبط التوقيت والترجمة السياقية',
-              value: _aiProvider,
-              items: const [
-                'Local Quantized (On-Device)',
-                'Cloud Hybrid (Requires Consent)',
-              ],
-              onChanged: (v) => setState(() => _aiProvider = v!),
-            ),
-
-          const Divider(color: Colors.white10, height: 32),
-
-          // 4. Audio Lab Section
-          _buildSectionHeader(
-            '4. معمل الصوتيات (Audio Lab)',
-            Icons.graphic_eq_rounded,
-          ),
-          if (_matchesSearch('محدد الذروة', 'Soft Limiter'))
-            SwitchListTile(
-              title: const Text('محدد الذروة الرياضي (Soft-Knee Limiter)'),
-              subtitle: const Text(
-                'منع التشويه الصوتي الرقمي عند التضخيم بنسبة 200% (+12dB)',
-              ),
-              value: _softKneeLimiter,
-              onChanged: (v) => setState(() => _softKneeLimiter = v),
-            ),
-          if (_matchesSearch('الوضع الليلي', 'Night Mode DRC'))
-            SwitchListTile(
-              title: const Text('الوضع الليلي (Night Mode DRC)'),
-              subtitle: const Text(
-                'توضيح أصوات الحوارات وخفض أصوات الانفجارات العالية',
-              ),
-              value: _nightModeDrc,
-              onChanged: (v) => setState(() => _nightModeDrc = v),
-            ),
-          if (_matchesSearch('موازنة الصوت', 'ReplayGain'))
-            SwitchListTile(
-              title: const Text(
-                'موازنة الصوت القياسية (ReplayGain / EBU R128)',
-              ),
-              subtitle: const Text(
-                'توحيد مستوى الصوت تلقائياً بين الفيديوهات المختلفة',
-              ),
-              value: _replayGain,
-              onChanged: (v) => setState(() => _replayGain = v),
-            ),
-          if (_matchesSearch('التمرير المباشر للصوت', 'Audio Passthrough'))
-            SwitchListTile(
-              title: const Text('التمرير المباشر للصوت (Audio Passthrough)'),
-              subtitle: const Text(
-                'تمرير إشارات Dolby/DTS مباشرة إلى مكبر الصوت الخارجي دون فك تشفير',
-              ),
-              value: _audioPassthrough,
-              onChanged: (v) => setState(() => _audioPassthrough = v),
-            ),
-
-          const Divider(color: Colors.white10, height: 32),
-
-          // 5. Network & Downloads Section
-          _buildSectionHeader(
-            '5. الشبكات والتنزيل (Network & Cache)',
-            Icons.cloud_download_outlined,
-          ),
-          if (_matchesSearch('تنزيل عبر Wi-Fi فقط', 'Wi-Fi Only'))
-            SwitchListTile(
-              title: const Text('التنزيل عبر Wi-Fi فقط'),
-              subtitle: const Text(
-                'حماية باقة بيانات الهاتف من الاستهلاك غير المقصود',
-              ),
-              value: _wifiOnlyDownloads,
-              onChanged: (v) => setState(() => _wifiOnlyDownloads = v),
-            ),
-          if (_matchesSearch('حجم ذاكرة البث المؤقتة', 'Streaming Cache'))
-            _buildDropdownTile(
-              title: 'حجم الذاكرة المؤقتة للبث',
-              subtitle: 'سعة التخزين المؤقت المخصصة لمصادر SMB و WebDAV و SFTP',
-              value: _cacheSizeMb,
-              items: const ['256 MB', '512 MB', '1024 MB', '2048 MB'],
-              onChanged: (v) => setState(() => _cacheSizeMb = v!),
-            ),
-
-          const Divider(color: Colors.white10, height: 32),
-
-          // 6. Advanced Section
-          _buildSectionHeader(
-            '6. خيارات متقدمة وتشخيصية (Advanced)',
-            Icons.terminal_rounded,
-          ),
-          if (_matchesSearch('شاشة التشخيص اللحظية', 'Diagnostic HUD'))
-            SwitchListTile(
-              title: const Text('شاشة التشخيص اللحظية (Diagnostic HUD)'),
-              subtitle: const Text(
-                'عرض معدل الإطارات (FPS)، الإطارات المفقودة، ومعدل البت المباشر',
-              ),
-              value: _diagnosticHud,
-              onChanged: (v) => setState(() => _diagnosticHud = v),
-            ),
-          ListTile(
-            leading: const Icon(Icons.article_outlined, color: Colors.white70),
-            title: const Text('سجل التراخيص ومكونات المصدر المفتوح'),
-            subtitle: const Text('استعراض وثيقة LICENSES_AND_SBOM.md الرسمية'),
-            trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'جميع التراخيص موثقة في docs/LICENSES_AND_SBOM.md',
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset(
+                    'assets/branding/vela_logo.png',
+                    width: 44,
+                    height: 44,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.verified_rounded,
+                      color: AppColors.accentNeon,
+                      size: 36,
+                    ),
                   ),
                 ),
-              );
-            },
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Vela Player v2026.1.0 — مجاني 100%',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'بدون اشتراكات، بدون إعلانات، وكل ميزات التلوين والترجمة والذكاء التكيّفي مفتوحة.',
+                        style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          _sectionHeader('المظهر واللغة', Icons.palette_outlined),
+          if (_matches('الوضع الداكن', 'dark light theme'))
+            SwitchListTile(
+              title: const Text('الوضع الداكن السينمائي (Dark Mode)'),
+              value: s.darkMode,
+              onChanged: n.setDarkMode,
+            ),
+          if (_matches('اتجاه الواجهة', 'language rtl ltr'))
+            ListTile(
+              title: const Text('اتجاه الواجهة (RTL / LTR)'),
+              trailing: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'ar', label: Text('عربي')),
+                  ButtonSegment(value: 'en', label: Text('EN')),
+                ],
+                selected: {s.localeCode},
+                onSelectionChanged: (sel) => n.setLocaleCode(sel.first),
+              ),
+            ),
+
+          const Divider(height: 28),
+          _sectionHeader('التشغيل والصوت والإيماءات', Icons.play_circle_outline_rounded),
+          if (_matches('تسريع العتاد', 'hardware decoding'))
+            SwitchListTile(
+              title: const Text('تسريع فك التشفير بالعتاد (HW Decode)'),
+              value: s.hardwareDecoding,
+              onChanged: n.setHardwareDecoding,
+            ),
+          if (_matches('استئناف المشاهدة', 'resume'))
+            SwitchListTile(
+              title: const Text('استئناف المشاهدة من آخر نقطة تلقائياً'),
+              value: s.autoResume,
+              onChanged: n.setAutoResume,
+            ),
+          if (_matches('إيماءة التقديم', 'gesture seek'))
+            SwitchListTile(
+              title: const Text('سحب أفقي للتقديم والتأخير'),
+              value: s.gestureSeekEnabled,
+              onChanged: n.setGestureSeekEnabled,
+            ),
+          if (_matches('إيماءة الصوت', 'gesture volume'))
+            SwitchListTile(
+              title: const Text('سحب عمودي يمين الشاشة للصوت (حتى 200%)'),
+              value: s.gestureVolumeEnabled,
+              onChanged: n.setGestureVolumeEnabled,
+            ),
+          if (_matches('إيماءة السطوع', 'gesture brightness'))
+            SwitchListTile(
+              title: const Text('سحب عمودي يسار الشاشة للسطوع'),
+              value: s.gestureBrightnessEnabled,
+              onChanged: n.setGestureBrightnessEnabled,
+            ),
+          if (_matches('محدد الذروة', 'limiter 200'))
+            SwitchListTile(
+              title: const Text('حماية الصوت Soft-Knee Limiter (عند 200%)'),
+              value: s.softKneeLimiter,
+              onChanged: n.setSoftKneeLimiter,
+            ),
+          if (_matches('الوضع الليلي', 'night drc'))
+            SwitchListTile(
+              title: const Text('الوضع الليلي (Night Mode DRC) تلقائياً'),
+              value: s.nightModeDrc,
+              onChanged: n.setNightModeDrc,
+            ),
+
+          const Divider(height: 28),
+          _sectionHeader('الذكاء الاصطناعي وهويات الشخصيات', Icons.face_retouching_natural),
+          if (_matches('ملف الأداء', 'performance battery balanced'))
+            ListTile(
+              title: const Text('ملف أداء التحليل الذكي'),
+              subtitle: Text(
+                AiPerformanceProfile.values
+                    .firstWhere(
+                      (p) => p.name == s.aiPerformanceProfile,
+                      orElse: () => AiPerformanceProfile.balanced,
+                    )
+                    .descriptionAr,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: DropdownButton<String>(
+                value: s.aiPerformanceProfile,
+                items: AiPerformanceProfile.values
+                    .map((p) => DropdownMenuItem(value: p.name, child: Text(p.labelAr)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) n.setAiPerformanceProfile(v);
+                },
+              ),
+            ),
+          if (_matches('حد الثقة', 'confidence threshold'))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'حد الثقة لتطبيق لون الشخصية تلقائياً: ${(s.aiConfidenceThreshold * 100).round()}%',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  Slider(
+                    min: 0.35,
+                    max: 0.95,
+                    value: s.aiConfidenceThreshold,
+                    onChanged: n.setAiConfidenceThreshold,
+                  ),
+                ],
+              ),
+            ),
+
+          const Divider(height: 28),
+          _sectionHeader('الترجمة والبيانات', Icons.subtitles_outlined),
+          if (_matches('تحميل الترجمة المجاورة', 'companion'))
+            SwitchListTile(
+              title: const Text('تحميل ملف الترجمة المجاور للفيديو تلقائياً'),
+              value: s.autoLoadCompanionSub,
+              onChanged: n.setAutoLoadCompanionSub,
+            ),
+          if (_matches('فحص صحة الترجمة', 'health'))
+            SwitchListTile(
+              title: const Text('فحص صحة الترجمة تلقائياً عند الاستيراد'),
+              value: s.autoHealthScan,
+              onChanged: n.setAutoHealthScan,
+            ),
+          if (_matches('شاشة بيانات البث', 'telemetry hud'))
+            SwitchListTile(
+              title: const Text('إظهار شاشة بيانات البث الحقيقية تلقائياً'),
+              value: s.showDiagnosticHud,
+              onChanged: n.setShowDiagnosticHud,
+            ),
+          ListTile(
+            leading: const Icon(Icons.backup_outlined, color: AppColors.accent),
+            title: const Text('تصدير نسخة احتياطية كاملة (JSON)'),
+            subtitle: const Text('تحفظ الأنماط، القوالب، هويات الشخصيات، قوائم التشغيل، والمكتبة (بدون مفاتيح API).'),
+            onTap: _exportBackup,
+          ),
+
+          const Divider(height: 28),
+          _sectionHeader('مفاتيح ومصادر مواقع الترجمة', Icons.key_rounded),
+          ...SubtitleProviderId.values
+              .where((p) => _matches(p.displayName, p.descriptionAr))
+              .map((p) {
+            final enabled = !s.disabledProviders.contains(p.name);
+            final hasKey = !p.requiresKey || keys.containsKey(p);
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: Checkbox(
+                  value: enabled,
+                  onChanged: (v) => n.toggleProviderEnabled(p.name, v ?? true),
+                ),
+                title: Text(p.displayName, style: const TextStyle(fontSize: 13.5)),
+                subtitle: Text(
+                  p.requiresKey
+                      ? (hasKey ? 'مفتاح محفوظ محلياً ✓' : p.descriptionAr)
+                      : p.descriptionAr,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: p.requiresKey && hasKey
+                        ? AppColors.success
+                        : AppColors.textSecondary,
+                  ),
+                ),
+                trailing: p.requiresKey
+                    ? FilledButton.tonal(
+                        onPressed: () => _editProviderKey(p, keys[p] ?? ''),
+                        child: Text(hasKey ? 'تعديل' : 'مفتاح'),
+                      )
+                    : null,
+              ),
+            );
+          }),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _addonUrlController,
+            onSubmitted: n.setCustomStremioAddonUrl,
+            decoration: InputDecoration(
+              labelText: 'رابط إضافة Stremio Subtitle مخصصة (اختياري)',
+              hintText: 'https://your-addon.example.com',
+              filled: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.save_rounded, color: AppColors.accent),
+                onPressed: () {
+                  n.setCustomStremioAddonUrl(_addonUrlController.text);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم حفظ رابط الإضافة المخصصة.')),
+                  );
+                },
+              ),
+            ),
           ),
           const SizedBox(height: 32),
         ],
@@ -380,119 +434,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _buildSubscriptionBanner() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            AppColors.primary.withValues(alpha: 0.3),
-            AppColors.accent.withValues(alpha: 0.2),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppColors.primaryLight.withValues(alpha: 0.5),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.2),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.star_rounded,
-              color: AppColors.accent,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 14),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'خطة الاشتراك الحالية: VELA FREE',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'تشغيل محلي غير محدود، وتنسيق قياسي للترجمات.',
-                  style: TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.black,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            onPressed: () => SubscriptionSheet.show(context),
-            child: const Text(
-              'ترقية',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(String title, IconData icon) {
+  Widget _sectionHeader(String title, IconData icon) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: AppColors.primaryLight),
+          Icon(icon, size: 18, color: AppColors.accent),
           const SizedBox(width: 8),
           Text(
             title,
             style: const TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 14,
-              color: AppColors.primaryLight,
+              color: AppColors.accent,
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildDropdownTile({
-    required String title,
-    required String subtitle,
-    required String value,
-    required List<String> items,
-    required ValueChanged<String?> onChanged,
-  }) {
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(
-        subtitle,
-        style: const TextStyle(color: Colors.white54, fontSize: 12),
-      ),
-      trailing: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          dropdownColor: AppColors.surface,
-          items: items
-              .map(
-                (it) => DropdownMenuItem(
-                  value: it,
-                  child: Text(it, style: const TextStyle(fontSize: 13)),
-                ),
-              )
-              .toList(),
-          onChanged: onChanged,
-        ),
       ),
     );
   }

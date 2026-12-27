@@ -1,63 +1,121 @@
-import 'dart:ui';
+import 'dart:convert';
 
+import 'package:ai/ai.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:subtitle_core/subtitle_core.dart';
 
-import '../subtitles/models/subtitle_style.dart';
-
-/// Manages persistent user preferences using SharedPreferences
+/// Complete persistent preferences repository backed by SharedPreferences.
 class AppPreferences {
   final SharedPreferences _prefs;
 
   AppPreferences(this._prefs);
 
-  // ─── Subtitle Style Preferences ───
-  static const _keySubFontFamily = 'sub_font_family';
-  static const _keySubFontSize = 'sub_font_size';
-  static const _keySubTextColor = 'sub_text_color';
-  static const _keySubOutlineColor = 'sub_outline_color';
-  static const _keySubOutlineWidth = 'sub_outline_width';
-  static const _keySubGlowRadius = 'sub_glow_radius';
-  static const _keySubShowBgBox = 'sub_show_bg_box';
-  static const _keySubVerticalPos = 'sub_vertical_pos';
+  // ─── Keys ───
+  static const _keyStyleConfig = 'vela_sub_style_v2';
+  static const _keyCustomPresets = 'vela_sub_custom_presets_v2';
+  static const _keyLibraryItems = 'vela_library_items_v2';
+  static const _keySavedStreams = 'vela_saved_streams_v2';
+  static const _keyLastPlaybackRate = 'vela_last_playback_rate';
+  static const _keyLastVolume = 'vela_last_volume';
+  static const _keyLocaleCode = 'vela_locale_code';
+  static const _keyDarkMode = 'vela_dark_mode';
+  static const _keyOnboardingSeen = 'vela_onboarding_seen_v1';
+  static const _keyPreferredEngine = 'vela_preferred_engine';
+  static const _keyHardwareDecoding = 'vela_hw_decoding';
+  static const _keyAutoResume = 'vela_auto_resume';
+  static const _keyAutoLoadCompanionSub = 'vela_auto_load_companion_sub';
+  static const _keyDefaultSubLang = 'vela_default_sub_lang';
+  static const _keyAutoHealthScan = 'vela_auto_health_scan';
+  static const _keyShowDiagnosticHud = 'vela_show_diag_hud';
+  static const _keySoftKneeLimiter = 'vela_soft_knee_limiter';
+  static const _keyNightModeDrc = 'vela_night_mode_drc';
+  static const _keyWifiOnlyDownloads = 'vela_wifi_only_downloads';
+  static const _keyAiPerfProfile = 'vela_ai_perf_profile';
+  static const _keyAiConfidenceThreshold = 'vela_ai_confidence_threshold';
+  static const _keyDisabledProviders = 'vela_disabled_providers';
+  static const _keyGestureSeek = 'vela_gesture_seek';
+  static const _keyGestureVolume = 'vela_gesture_volume';
+  static const _keyGestureBrightness = 'vela_gesture_brightness';
+  static const _keyProviderKeys = 'vela_sub_provider_keys_v2';
+  static const _keyCustomAddonUrl = 'vela_custom_stremio_addon_url';
+  static const _keyTranslationEngine = 'vela_translation_engine';
+  static const _keyTranslationApiKey = 'vela_translation_api_key';
+  static const _keyTranslationEndpoint = 'vela_translation_endpoint';
+  static const _keyTranslationModel = 'vela_translation_model';
+  static const _keyTranslationEmail = 'vela_translation_email';
+  static const _keyTranslationGlossary = 'vela_translation_glossary';
+  static const _keyTranslationTargetLang = 'vela_translation_target_lang';
 
-  // ─── Player Preferences ───
-  static const _keyLastPlaybackRate = 'last_playback_rate';
-  static const _keyLastVolume = 'last_volume';
+  // ─── Subtitle Style & Custom Presets ───
 
-  // ─── App Preferences ───
-  static const _keyLocaleCode = 'locale_code';
-
-  // ─── Subtitle Style ───
-
-  SubtitleStyle loadSubtitleStyle() {
-    return SubtitleStyle(
-      fontFamily: _prefs.getString(_keySubFontFamily) ?? 'Cairo',
-      fontSize: _prefs.getDouble(_keySubFontSize) ?? 22.0,
-      textColor: Color(_prefs.getInt(_keySubTextColor) ?? 0xFFFFFFFF),
-      outlineColor: Color(_prefs.getInt(_keySubOutlineColor) ?? 0xFF000000),
-      outlineWidth: _prefs.getDouble(_keySubOutlineWidth) ?? 2.5,
-      glowRadius: _prefs.getDouble(_keySubGlowRadius) ?? 4.0,
-      showBackgroundBox: _prefs.getBool(_keySubShowBgBox) ?? false,
-      verticalPositionPercentage: _prefs.getDouble(_keySubVerticalPos) ?? 0.88,
-    );
+  SubtitleStyleConfig loadSubtitleStyle() {
+    final raw = _prefs.getString(_keyStyleConfig);
+    if (raw != null && raw.isNotEmpty) {
+      return SubtitleStyleConfig.fromJsonString(raw);
+    }
+    return SubtitleStyleConfig.classicCinema;
   }
 
-  Future<void> saveSubtitleStyle(SubtitleStyle style) async {
-    await _prefs.setString(_keySubFontFamily, style.fontFamily);
-    await _prefs.setDouble(_keySubFontSize, style.fontSize);
-    await _prefs.setInt(_keySubTextColor, style.textColor.toARGB32());
-    await _prefs.setInt(_keySubOutlineColor, style.outlineColor.toARGB32());
-    await _prefs.setDouble(_keySubOutlineWidth, style.outlineWidth);
-    await _prefs.setDouble(_keySubGlowRadius, style.glowRadius);
-    await _prefs.setBool(_keySubShowBgBox, style.showBackgroundBox);
-    await _prefs.setDouble(
-      _keySubVerticalPos,
-      style.verticalPositionPercentage,
-    );
+  Future<void> saveSubtitleStyle(SubtitleStyleConfig style) async {
+    await _prefs.setString(_keyStyleConfig, style.toJsonString());
   }
 
-  // ─── Player ───
+  List<SubtitleStyleConfig> loadCustomPresets() {
+    final raw = _prefs.getString(_keyCustomPresets);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return const [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SubtitleStyleConfig.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveCustomPresets(List<SubtitleStyleConfig> presets) async {
+    final encoded = jsonEncode(presets.map((p) => p.toJson()).toList());
+    await _prefs.setString(_keyCustomPresets, encoded);
+  }
+
+  // ─── Library & Saved Streams ───
+
+  List<Map<String, dynamic>> loadLibraryJson() {
+    final raw = _prefs.getString(_keyLibraryItems);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) {
+        return list.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> saveLibraryJson(List<Map<String, dynamic>> items) async {
+    await _prefs.setString(_keyLibraryItems, jsonEncode(items));
+  }
+
+  List<Map<String, dynamic>> loadSavedStreamsJson() {
+    final raw = _prefs.getString(_keySavedStreams);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) {
+        return list.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> saveSavedStreamsJson(List<Map<String, dynamic>> items) async {
+    await _prefs.setString(_keySavedStreams, jsonEncode(items));
+  }
+
+  // ─── Player, AI, Gestures & Appearance ───
 
   double get lastPlaybackRate => _prefs.getDouble(_keyLastPlaybackRate) ?? 1.0;
   Future<void> setLastPlaybackRate(double rate) =>
@@ -67,38 +125,242 @@ class AppPreferences {
   Future<void> setLastVolume(double volume) =>
       _prefs.setDouble(_keyLastVolume, volume);
 
-  // ─── Resume Position (per-file) ───
+  String get preferredEngine => _prefs.getString(_keyPreferredEngine) ?? 'libmpv';
+  Future<void> setPreferredEngine(String engine) =>
+      _prefs.setString(_keyPreferredEngine, engine);
 
-  Duration? getResumePosition(String fileHash) {
-    final ms = _prefs.getInt('resume_$fileHash');
-    return ms != null ? Duration(milliseconds: ms) : null;
-  }
+  bool get hardwareDecoding => _prefs.getBool(_keyHardwareDecoding) ?? true;
+  Future<void> setHardwareDecoding(bool value) =>
+      _prefs.setBool(_keyHardwareDecoding, value);
 
-  Future<void> setResumePosition(String fileHash, Duration position) =>
-      _prefs.setInt('resume_$fileHash', position.inMilliseconds);
+  bool get autoResume => _prefs.getBool(_keyAutoResume) ?? true;
+  Future<void> setAutoResume(bool value) =>
+      _prefs.setBool(_keyAutoResume, value);
 
-  // ─── Subtitle Offset Cache (per file pair) ───
+  bool get autoLoadCompanionSub =>
+      _prefs.getBool(_keyAutoLoadCompanionSub) ?? true;
+  Future<void> setAutoLoadCompanionSub(bool value) =>
+      _prefs.setBool(_keyAutoLoadCompanionSub, value);
 
-  int? getCachedSubOffset(String videoHash, String subHash) {
-    return _prefs.getInt('sync_${videoHash}_$subHash');
-  }
+  String get defaultSubtitleLang => _prefs.getString(_keyDefaultSubLang) ?? 'ar';
+  Future<void> setDefaultSubtitleLang(String lang) =>
+      _prefs.setString(_keyDefaultSubLang, lang);
 
-  Future<void> setCachedSubOffset(
-    String videoHash,
-    String subHash,
-    int offsetMs,
-  ) => _prefs.setInt('sync_${videoHash}_$subHash', offsetMs);
+  bool get autoHealthScan => _prefs.getBool(_keyAutoHealthScan) ?? true;
+  Future<void> setAutoHealthScan(bool value) =>
+      _prefs.setBool(_keyAutoHealthScan, value);
 
-  // ─── App Settings ───
+  bool get showDiagnosticHud => _prefs.getBool(_keyShowDiagnosticHud) ?? false;
+  Future<void> setShowDiagnosticHud(bool value) =>
+      _prefs.setBool(_keyShowDiagnosticHud, value);
+
+  bool get softKneeLimiter => _prefs.getBool(_keySoftKneeLimiter) ?? true;
+  Future<void> setSoftKneeLimiter(bool value) =>
+      _prefs.setBool(_keySoftKneeLimiter, value);
+
+  bool get nightModeDrc => _prefs.getBool(_keyNightModeDrc) ?? false;
+  Future<void> setNightModeDrc(bool value) =>
+      _prefs.setBool(_keyNightModeDrc, value);
+
+  bool get wifiOnlyDownloads => _prefs.getBool(_keyWifiOnlyDownloads) ?? false;
+  Future<void> setWifiOnlyDownloads(bool value) =>
+      _prefs.setBool(_keyWifiOnlyDownloads, value);
 
   String get localeCode => _prefs.getString(_keyLocaleCode) ?? 'ar';
   Future<void> setLocaleCode(String code) =>
       _prefs.setString(_keyLocaleCode, code);
+
+  bool get darkMode => _prefs.getBool(_keyDarkMode) ?? true;
+  Future<void> setDarkMode(bool value) => _prefs.setBool(_keyDarkMode, value);
+
+  bool get onboardingSeen => _prefs.getBool(_keyOnboardingSeen) ?? false;
+  Future<void> setOnboardingSeen(bool value) =>
+      _prefs.setBool(_keyOnboardingSeen, value);
+
+  String get aiPerformanceProfile =>
+      _prefs.getString(_keyAiPerfProfile) ?? 'balanced';
+  Future<void> setAiPerformanceProfile(String value) =>
+      _prefs.setString(_keyAiPerfProfile, value);
+
+  double get aiConfidenceThreshold =>
+      _prefs.getDouble(_keyAiConfidenceThreshold) ?? 0.65;
+  Future<void> setAiConfidenceThreshold(double value) =>
+      _prefs.setDouble(_keyAiConfidenceThreshold, value);
+
+  bool get gestureSeekEnabled => _prefs.getBool(_keyGestureSeek) ?? true;
+  Future<void> setGestureSeekEnabled(bool value) =>
+      _prefs.setBool(_keyGestureSeek, value);
+
+  bool get gestureVolumeEnabled => _prefs.getBool(_keyGestureVolume) ?? true;
+  Future<void> setGestureVolumeEnabled(bool value) =>
+      _prefs.setBool(_keyGestureVolume, value);
+
+  bool get gestureBrightnessEnabled =>
+      _prefs.getBool(_keyGestureBrightness) ?? true;
+  Future<void> setGestureBrightnessEnabled(bool value) =>
+      _prefs.setBool(_keyGestureBrightness, value);
+
+  Set<String> get disabledProviders =>
+      (_prefs.getStringList(_keyDisabledProviders) ?? const []).toSet();
+  Future<void> setDisabledProviders(Set<String> ids) =>
+      _prefs.setStringList(_keyDisabledProviders, ids.toList());
+
+  // ─── Per-File Resume & Subtitle Offset ───
+
+  Duration? getResumePosition(String fileKey) {
+    final ms = _prefs.getInt('resume_$fileKey');
+    return ms != null && ms > 0 ? Duration(milliseconds: ms) : null;
+  }
+
+  Future<void> setResumePosition(String fileKey, Duration position) =>
+      _prefs.setInt('resume_$fileKey', position.inMilliseconds);
+
+  int getCachedSubOffset(String fileKey) {
+    return _prefs.getInt('sub_offset_$fileKey') ?? 0;
+  }
+
+  Future<void> setCachedSubOffset(String fileKey, int offsetMs) =>
+      _prefs.setInt('sub_offset_$fileKey', offsetMs);
+
+  // ─── Subtitle Provider API Keys & Custom Addon ───
+
+  Map<SubtitleProviderId, String> loadProviderKeys() {
+    final raw = _prefs.getString(_keyProviderKeys);
+    final result = <SubtitleProviderId, String>{};
+    if (raw == null || raw.isEmpty) return result;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (k is String && v is String && v.trim().isNotEmpty) {
+            for (final id in SubtitleProviderId.values) {
+              if (id.name == k) {
+                result[id] = v.trim();
+                break;
+              }
+            }
+          }
+        });
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  Future<void> saveProviderKey(SubtitleProviderId provider, String key) async {
+    final map = loadProviderKeys();
+    if (key.trim().isEmpty) {
+      map.remove(provider);
+    } else {
+      map[provider] = key.trim();
+    }
+    final serialized = {for (final e in map.entries) e.key.name: e.value};
+    await _prefs.setString(_keyProviderKeys, jsonEncode(serialized));
+  }
+
+  String get customStremioAddonUrl =>
+      _prefs.getString(_keyCustomAddonUrl) ?? '';
+  Future<void> setCustomStremioAddonUrl(String url) =>
+      _prefs.setString(_keyCustomAddonUrl, url.trim());
+
+  // ─── Translation Config ───
+
+  TranslationConfig loadTranslationConfig() {
+    final engineName = _prefs.getString(_keyTranslationEngine);
+    final engine = TranslationEngineType.values.firstWhere(
+      (e) => e.name == engineName,
+      orElse: () => TranslationEngineType.autoBest,
+    );
+    final rawGlossary = _prefs.getString(_keyTranslationGlossary);
+    final glossary = <String, String>{};
+    if (rawGlossary != null && rawGlossary.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawGlossary);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (k is String && v is String && k.trim().isNotEmpty) {
+              glossary[k.trim()] = v.trim();
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    return TranslationConfig(
+      engine: engine,
+      targetLanguage: _prefs.getString(_keyTranslationTargetLang) ?? 'ar',
+      apiKey: _prefs.getString(_keyTranslationApiKey),
+      customEndpointUrl: _prefs.getString(_keyTranslationEndpoint),
+      modelName: _prefs.getString(_keyTranslationModel),
+      myMemoryEmail: _prefs.getString(_keyTranslationEmail),
+      glossary: glossary,
+    );
+  }
+
+  Future<void> saveTranslationSettings({
+    TranslationEngineType? engine,
+    String? targetLanguage,
+    String? apiKey,
+    String? customEndpoint,
+    String? modelName,
+    String? myMemoryEmail,
+    Map<String, String>? glossary,
+  }) async {
+    if (engine != null) {
+      await _prefs.setString(_keyTranslationEngine, engine.name);
+    }
+    if (targetLanguage != null) {
+      await _prefs.setString(_keyTranslationTargetLang, targetLanguage);
+    }
+    if (apiKey != null) {
+      await _prefs.setString(_keyTranslationApiKey, apiKey.trim());
+    }
+    if (customEndpoint != null) {
+      await _prefs.setString(_keyTranslationEndpoint, customEndpoint.trim());
+    }
+    if (modelName != null) {
+      await _prefs.setString(_keyTranslationModel, modelName.trim());
+    }
+    if (myMemoryEmail != null) {
+      await _prefs.setString(_keyTranslationEmail, myMemoryEmail.trim());
+    }
+    if (glossary != null) {
+      await _prefs.setString(_keyTranslationGlossary, jsonEncode(glossary));
+    }
+  }
+
+  Future<void> resetAllSettings() async {
+    final keysToClear = [
+      _keyStyleConfig,
+      _keyLastPlaybackRate,
+      _keyLastVolume,
+      _keyPreferredEngine,
+      _keyHardwareDecoding,
+      _keyAutoResume,
+      _keyAutoLoadCompanionSub,
+      _keyDefaultSubLang,
+      _keyAutoHealthScan,
+      _keyShowDiagnosticHud,
+      _keySoftKneeLimiter,
+      _keyNightModeDrc,
+      _keyWifiOnlyDownloads,
+      _keyAiPerfProfile,
+      _keyAiConfidenceThreshold,
+      _keyDisabledProviders,
+      _keyGestureSeek,
+      _keyGestureVolume,
+      _keyGestureBrightness,
+      _keyDarkMode,
+    ];
+    for (final k in keysToClear) {
+      await _prefs.remove(k);
+    }
+  }
 }
 
-/// Riverpod provider for AppPreferences
 final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
-  throw UnimplementedError('Must be overridden in ProviderScope');
+  throw UnimplementedError(
+    'sharedPreferencesProvider must be overridden in main()',
+  );
 });
 
 final appPreferencesProvider = Provider<AppPreferences>((ref) {

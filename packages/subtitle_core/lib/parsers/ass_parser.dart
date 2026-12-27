@@ -1,30 +1,89 @@
+import '../formatting/bidi_and_line_balancer.dart';
+import '../formatting/rich_text_parser.dart';
 import '../models/unified_subtitle_cue.dart';
 
 /// High-performance parser for Advanced SubStation Alpha (.ass / .ssa) subtitle files.
+/// Extracts `[V4+ Styles]` primary colors & alignments, character names, and preserves
+/// inline styling tags (`{\i1}`, `{\b1}`, `{\c&H...&}`, `{\an8}`).
 class AssParser {
-  /// Parses raw ASS/SSA content into a list of [UnifiedSubtitleCue].
+  /// Parses raw ASS/SSA content into a chronologically sorted list of [UnifiedSubtitleCue].
   static List<UnifiedSubtitleCue> parse(String content) {
     if (content.isEmpty) return [];
 
+    var cleaned = content;
+    if (cleaned.startsWith('\uFEFF')) {
+      cleaned = cleaned.substring(1);
+    }
+
     final lines =
-        content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+        cleaned.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
     final List<UnifiedSubtitleCue> cues = [];
 
-    bool inEventsSection = false;
+    String section = '';
     List<String> formatFields = [];
+    List<String> styleFields = [];
+    final Map<String, String> stylePrimaryColors = {};
+    final Map<String, int> styleAlignments = {};
     int indexCounter = 1;
 
     for (final rawLine in lines) {
       final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith(';')) continue;
 
       if (line.startsWith('[') && line.endsWith(']')) {
-        inEventsSection = line.toLowerCase() == '[events]';
+        section = line.toLowerCase();
+        formatFields = [];
         continue;
       }
 
-      if (!inEventsSection || line.isEmpty || line.startsWith(';')) {
+      if (section == '[v4+ styles]' || section == '[v4 styles]') {
+        if (line.startsWith('Format:')) {
+          styleFields = line
+              .substring('Format:'.length)
+              .split(',')
+              .map((f) => f.trim().toLowerCase())
+              .toList();
+        } else if (line.startsWith('Style:')) {
+          final fields = styleFields.isNotEmpty
+              ? styleFields
+              : [
+                  'name',
+                  'fontname',
+                  'fontsize',
+                  'primarycolour',
+                ];
+          final parts = line
+              .substring('Style:'.length)
+              .split(',')
+              .map((p) => p.trim())
+              .toList();
+          final nameIdx = fields.indexOf('name');
+          final colorIdx = fields.indexOf('primarycolour');
+          final alignIdx = fields.indexOf('alignment');
+          if (nameIdx != -1 && nameIdx < parts.length) {
+            final sName = parts[nameIdx].toLowerCase();
+            if (colorIdx != -1 && colorIdx < parts.length) {
+              final argb = RichTextParser.parseAssColorHex(parts[colorIdx]);
+              if (argb != null) {
+                final rgbHex = (argb & 0x00FFFFFF)
+                    .toRadixString(16)
+                    .padLeft(6, '0')
+                    .toUpperCase();
+                stylePrimaryColors[sName] = '#$rgbHex';
+              }
+            }
+            if (alignIdx != -1 && alignIdx < parts.length) {
+              final align = int.tryParse(parts[alignIdx]);
+              if (align != null && align >= 1 && align <= 9) {
+                styleAlignments[sName] = align;
+              }
+            }
+          }
+        }
         continue;
       }
+
+      if (section != '[events]') continue;
 
       if (line.startsWith('Format:')) {
         final formatStr = line.substring('Format:'.length).trim();
@@ -35,7 +94,13 @@ class AssParser {
 
       if (line.startsWith('Dialogue:')) {
         final dialogueStr = line.substring('Dialogue:'.length).trim();
-        final cue = _parseDialogueLine(dialogueStr, formatFields, indexCounter);
+        final cue = _parseDialogueLine(
+          dialogueStr,
+          formatFields,
+          indexCounter,
+          stylePrimaryColors,
+          styleAlignments,
+        );
         if (cue != null) {
           cues.add(cue);
           indexCounter++;
@@ -43,6 +108,7 @@ class AssParser {
       }
     }
 
+    cues.sort((a, b) => a.startMs.compareTo(b.startMs));
     return cues;
   }
 
@@ -50,8 +116,9 @@ class AssParser {
     String dialogueStr,
     List<String> formatFields,
     int index,
+    Map<String, String> stylePrimaryColors,
+    Map<String, int> styleAlignments,
   ) {
-    // Default ASS Format fallback if header was omitted
     final fields = formatFields.isNotEmpty
         ? formatFields
         : [
@@ -75,7 +142,6 @@ class AssParser {
 
     if (textIndex == -1 || startIndex == -1 || endIndex == -1) return null;
 
-    // Split only up to the textIndex so text commas are preserved
     final parts = _splitWithLimit(dialogueStr, fields.length);
     if (parts.length <= textIndex) return null;
 
@@ -87,14 +153,26 @@ class AssParser {
         : null;
 
     final rawText = parts[textIndex].trim();
+    if (rawText.isEmpty) return null;
 
-    // Clean ASS tags like {\pos(100,200)}, {\an8}, \N (newline), etc.
-    String cleanText = rawText
+    // Extract inline alignment override {\anX}
+    int? alignment = styleAlignments[styleName.toLowerCase()];
+    final alignMatch = RegExp(r'\{\\an([1-9])\}').firstMatch(rawText);
+    if (alignMatch != null) {
+      alignment = int.tryParse(alignMatch.group(1)!);
+    }
+
+    final styleColorHex = stylePrimaryColors[styleName.toLowerCase()];
+
+    // Clean text while preserving raw formatting for rich overlay rendering
+    final cleanText = rawText
         .replaceAll(r'\N', '\n')
         .replaceAll(r'\n', '\n')
         .replaceAll(r'\h', ' ')
         .replaceAll(RegExp(r'\{[^}]*\}'), '')
         .trim();
+
+    if (cleanText.isEmpty) return null;
 
     return UnifiedSubtitleCue(
       id: 'ass_$index',
@@ -104,7 +182,10 @@ class AssParser {
       text: cleanText,
       speakerName: speaker,
       styleKey: styleName,
+      styleColorHex: styleColorHex,
+      alignment: alignment,
       rawFormatting: rawText != cleanText ? rawText : null,
+      isSfxOrMusic: BidiAndLineBalancer.isSfxOrMusicCue(cleanText),
     );
   }
 
@@ -122,7 +203,6 @@ class AssParser {
   }
 
   static int _parseAssTimestamp(String timestamp) {
-    // Format: H:MM:SS.CC or HH:MM:SS.CC (Centiseconds)
     final match =
         RegExp(r'(\d+):(\d{2}):(\d{2})[.](\d{2,3})').firstMatch(timestamp);
     if (match == null) return 0;
@@ -130,11 +210,11 @@ class AssParser {
     final hours = int.parse(match.group(1)!);
     final minutes = int.parse(match.group(2)!);
     final seconds = int.parse(match.group(3)!);
-    var fractionStr = match.group(4)!;
+    final fractionStr = match.group(4)!;
 
-    int ms = 0;
+    final int ms;
     if (fractionStr.length == 2) {
-      ms = int.parse(fractionStr) * 10; // Centiseconds to milliseconds
+      ms = int.parse(fractionStr) * 10;
     } else {
       ms = int.parse(fractionStr.padRight(3, '0').substring(0, 3));
     }

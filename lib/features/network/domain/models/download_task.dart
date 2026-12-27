@@ -1,4 +1,4 @@
-enum DownloadStatus { queued, downloading, paused, completed, failed }
+enum DownloadStatus { queued, downloading, paused, completed, failed, canceled }
 
 /// A background download job converting remote network stream to local library file.
 class DownloadTask {

@@ -1,5 +1,7 @@
+import 'dart:convert';
+
 /// Represents a single subtitle cue inside Vela's Unified Subtitle Model.
-/// All formats (SRT, ASS, VTT, TTML) normalize into this representation.
+/// All formats (SRT, ASS, SSA, VTT, SUB/MicroDVD, TTML) normalize into this representation.
 class UnifiedSubtitleCue {
   final String id;
   final int index;
@@ -15,6 +17,15 @@ class UnifiedSubtitleCue {
   final double confidenceScore;
   final String? rawFormatting;
 
+  /// Optional ASS/VTT alignment numpad position (1..9, e.g. 2=bottom-center, 8=top-center).
+  final int? alignment;
+
+  /// Optional explicit style primary color extracted from ASS [V4+ Styles] or inline tags.
+  final String? styleColorHex;
+
+  /// Whether this cue is purely sound effects / music (SDH).
+  final bool isSfxOrMusic;
+
   const UnifiedSubtitleCue({
     required this.id,
     required this.index,
@@ -29,9 +40,15 @@ class UnifiedSubtitleCue {
     this.styleKey = 'default',
     this.confidenceScore = 1.0,
     this.rawFormatting,
+    this.alignment,
+    this.styleColorHex,
+    this.isSfxOrMusic = false,
   });
 
   int get durationMs => endMs - startMs;
+
+  Duration get startTime => Duration(milliseconds: startMs < 0 ? 0 : startMs);
+  Duration get endTime => Duration(milliseconds: endMs < 0 ? 0 : endMs);
 
   /// Characters per second (CPS) reading speed
   double get readingSpeedCps {
@@ -44,6 +61,13 @@ class UnifiedSubtitleCue {
   bool isActiveAt(int positionMs) =>
       positionMs >= startMs && positionMs <= endMs;
 
+  /// Returns a shifted copy clamped at 0ms.
+  UnifiedSubtitleCue withOffsetMs(int deltaMs) {
+    final nextStart = (startMs + deltaMs).clamp(0, 0x7FFFFFFF);
+    final nextEnd = (endMs + deltaMs).clamp(nextStart + 100, 0x7FFFFFFF);
+    return copyWith(startMs: nextStart, endMs: nextEnd);
+  }
+
   UnifiedSubtitleCue copyWith({
     String? id,
     int? index,
@@ -51,13 +75,20 @@ class UnifiedSubtitleCue {
     int? endMs,
     String? text,
     String? originalText,
+    bool clearOriginalText = false,
     String? speakerId,
     String? speakerName,
+    bool clearSpeakerName = false,
     String? characterId,
     String? characterColorHex,
+    bool clearCharacterColor = false,
     String? styleKey,
     double? confidenceScore,
     String? rawFormatting,
+    bool clearRawFormatting = false,
+    int? alignment,
+    String? styleColorHex,
+    bool? isSfxOrMusic,
   }) {
     return UnifiedSubtitleCue(
       id: id ?? this.id,
@@ -65,14 +96,21 @@ class UnifiedSubtitleCue {
       startMs: startMs ?? this.startMs,
       endMs: endMs ?? this.endMs,
       text: text ?? this.text,
-      originalText: originalText ?? this.originalText,
+      originalText:
+          clearOriginalText ? null : (originalText ?? this.originalText),
       speakerId: speakerId ?? this.speakerId,
-      speakerName: speakerName ?? this.speakerName,
+      speakerName: clearSpeakerName ? null : (speakerName ?? this.speakerName),
       characterId: characterId ?? this.characterId,
-      characterColorHex: characterColorHex ?? this.characterColorHex,
+      characterColorHex: clearCharacterColor
+          ? null
+          : (characterColorHex ?? this.characterColorHex),
       styleKey: styleKey ?? this.styleKey,
       confidenceScore: confidenceScore ?? this.confidenceScore,
-      rawFormatting: rawFormatting ?? this.rawFormatting,
+      rawFormatting:
+          clearRawFormatting ? null : (rawFormatting ?? this.rawFormatting),
+      alignment: alignment ?? this.alignment,
+      styleColorHex: styleColorHex ?? this.styleColorHex,
+      isSfxOrMusic: isSfxOrMusic ?? this.isSfxOrMusic,
     );
   }
 
@@ -91,5 +129,32 @@ class UnifiedSubtitleCue {
         'styleKey': styleKey,
         'readingSpeedCps': readingSpeedCps,
         'confidenceScore': confidenceScore,
+        'rawFormatting': rawFormatting,
+        'alignment': alignment,
+        'styleColorHex': styleColorHex,
+        'isSfxOrMusic': isSfxOrMusic,
       };
+
+  factory UnifiedSubtitleCue.fromJson(Map<String, dynamic> json) {
+    return UnifiedSubtitleCue(
+      id: json['id'] as String? ?? 'cue_${json['index'] ?? 0}',
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (json['endMs'] as num?)?.toInt() ?? 1000,
+      text: json['text'] as String? ?? '',
+      originalText: json['originalText'] as String?,
+      speakerId: json['speakerId'] as String?,
+      speakerName: json['speakerName'] as String?,
+      characterId: json['characterId'] as String?,
+      characterColorHex: json['characterColorHex'] as String?,
+      styleKey: json['styleKey'] as String? ?? 'default',
+      confidenceScore: (json['confidenceScore'] as num?)?.toDouble() ?? 1.0,
+      rawFormatting: json['rawFormatting'] as String?,
+      alignment: (json['alignment'] as num?)?.toInt(),
+      styleColorHex: json['styleColorHex'] as String?,
+      isSfxOrMusic: json['isSfxOrMusic'] as bool? ?? false,
+    );
+  }
+
+  String toJsonString() => jsonEncode(toJson());
 }

@@ -1,7 +1,7 @@
 [project]
 name = "vela-backend"
-version = "1.0.0"
-description = "Vela Media Intelligence Platform - Modular Monolith API, AI Orchestration & Billing"
+version = "2026.1.0"
+description = "Vela Media Intelligence Platform - Modular Monolith API & AI Orchestration"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

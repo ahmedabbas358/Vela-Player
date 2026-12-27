@@ -1,6 +1,6 @@
 name: ai
 description: Vela AI Gateway Client - Speech-to-text generation, contextual translation, speaker diarization, and character vision intelligence.
-version: 1.0.0
+version: 2026.1.0
 publish_to: none
 
 environment:

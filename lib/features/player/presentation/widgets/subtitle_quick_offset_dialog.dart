@@ -3,236 +3,114 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:subtitle_core/subtitle_core.dart';
 
 import '../../../../core/constants/app_colors.dart';
-import '../../../../core/subtitles/subtitle_manager.dart';
+import '../../../../core/subtitles/subtitle_providers.dart';
 
-class SubtitleQuickOffsetDialog extends ConsumerStatefulWidget {
+/// Real-time subtitle sync offset dialog connected directly to `subtitleWorkspaceProvider`.
+class SubtitleQuickOffsetDialog extends ConsumerWidget {
   const SubtitleQuickOffsetDialog({super.key});
 
-  static void show(BuildContext context) {
-    showDialog(
+  static Future<void> show(BuildContext context) {
+    return showDialog(
       context: context,
-      builder: (context) => const SubtitleQuickOffsetDialog(),
+      builder: (_) => const SubtitleQuickOffsetDialog(),
     );
   }
 
   @override
-  ConsumerState<SubtitleQuickOffsetDialog> createState() =>
-      _SubtitleQuickOffsetDialogState();
-}
-
-class _SubtitleQuickOffsetDialogState
-    extends ConsumerState<SubtitleQuickOffsetDialog> {
-  bool _isAutoSyncing = false;
-
-  Future<void> _performAcousticAutoSync() async {
-    setState(() => _isAutoSyncing = true);
-
-    // Simulate audio VAD extraction and correlation against cues
-    await Future.delayed(const Duration(milliseconds: 900));
-
-    final subState = ref.read(subtitleProvider);
-    final cues = subState.cues;
-
-    if (cues.isEmpty) {
-      if (mounted) {
-        setState(() => _isAutoSyncing = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('لا توجد أسطر ترجمة محملة للمزامنة.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-      return;
-    }
-
-    // Example simulated voice activity pattern from audio stream
-    final voiceIntervals = [
-      VoiceActivityInterval(
-        startMs: cues.first.startTime.inMilliseconds + 350,
-        endMs: cues.first.endTime.inMilliseconds + 350,
-        confidence: 0.94,
-      ),
-    ];
-
-    final syncResult = AcousticAutoSync.alignWithAudio(
-      voiceIntervals: voiceIntervals,
-      cues: cues
-          .map(
-            (c) => UnifiedSubtitleCue(
-              id: c.index.toString(),
-              index: c.index,
-              startMs: c.startTime.inMilliseconds,
-              endMs: c.endTime.inMilliseconds,
-              text: c.text,
-            ),
-          )
-          .toList(),
-    );
-
-    if (mounted) {
-      setState(() => _isAutoSyncing = false);
-      if (syncResult.optimalOffsetMs != 0) {
-        ref
-            .read(subtitleProvider.notifier)
-            .adjustOffset(Duration(milliseconds: syncResult.optimalOffsetMs));
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'تمت المزامنة الصوتية بنجاح! الإزاحة المحسوبة: ${syncResult.optimalOffsetMs}ms (دقة ${(syncResult.confidence * 100).toInt()}%)',
-          ),
-          backgroundColor: AppColors.primary,
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final subState = ref.watch(subtitleProvider);
-    final offsetMs = subState.offset.inMilliseconds;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ws = ref.watch(subtitleWorkspaceProvider);
+    final offsetMs = ws.offset.inMilliseconds;
 
     return AlertDialog(
       backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Row(
+      title: const Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.sync,
-              color: AppColors.primaryLight,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Text(
-            'مزامنة التوقيت الذكية',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
+          Icon(Icons.sync_rounded, color: AppColors.accent),
+          SizedBox(width: 8),
+          Text('مزامنة التوقيت السريعة', style: TextStyle(fontSize: 16)),
         ],
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 1-Tap Acoustic Waveform Auto-Sync Button
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 16),
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: _isAutoSyncing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.auto_fix_high_rounded),
-              label: Text(
-                _isAutoSyncing
-                    ? 'جاري التحليل الصوتي (VAD + DTW)...'
-                    : 'المزامنة الصوتية التلقائية بالـ AI',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _isAutoSyncing ? null : _performAcousticAutoSync,
-            ),
-          ),
-
-          const Divider(color: Colors.white10),
-          const SizedBox(height: 8),
-
           Text(
-            'الإزاحة الحالية: ${offsetMs >= 0 ? "+$offsetMs" : "$offsetMs"} مللي ثانية',
+            '${offsetMs >= 0 ? '+' : ''}$offsetMs ms',
             style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: AppColors.primaryLight,
+              fontSize: 28,
+              fontWeight: FontWeight.w900,
+              color: AppColors.accent,
+              fontFamily: 'monospace',
             ),
           ),
           const SizedBox(height: 6),
           const Text(
-            'إذا كانت الترجمة سابقة للصوت أضف تأخيراً (+)، وإن كانت متأخرة قدّمها (-).',
+            'أضف (+) لتأخير الترجمة، أو (-) لتقديمها.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
           ),
           const SizedBox(height: 16),
-
-          // Quick adjustments row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              _buildStepButton('-500ms', -500),
-              _buildStepButton('-100ms', -100),
-              _buildStepButton('+100ms', 100),
-              _buildStepButton('+500ms', 500),
+              for (final d in [-1000, -500, -100, 100, 500, 1000])
+                OutlinedButton(
+                  onPressed: () => ref
+                      .read(subtitleWorkspaceProvider.notifier)
+                      .adjustOffset(Duration(milliseconds: d)),
+                  child: Text('${d > 0 ? '+' : ''}${d}ms'),
+                ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildStepButton('-1.0s', -1000),
-              const SizedBox(width: 16),
-              _buildStepButton('+1.0s', 1000),
-            ],
-          ),
+          const SizedBox(height: 14),
+          if (ws.hasCues)
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.auto_fix_high_rounded),
+              label: const Text('إصلاح التداخلات الزمنية تلقائياً'),
+              onPressed: () {
+                ref.read(subtitleWorkspaceProvider.notifier).runAutoRepair();
+                final newScore =
+                    ref.read(subtitleWorkspaceProvider).healthReport.overallScore;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('تم الإصلاح • صحة الترجمة الآن $newScore%'),
+                  ),
+                );
+              },
+            ),
+          if (ws.hasCues) ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              icon: const Icon(Icons.speed_rounded, size: 17),
+              label: const Text('تحويل سريع 23.976 → 25.0 fps'),
+              onPressed: () {
+                ref
+                    .read(subtitleWorkspaceProvider.notifier)
+                    .applyFpsDriftConversion(
+                      sourceFps: VideoFpsStandard.fps23976,
+                      targetFps: VideoFpsStandard.fps25000,
+                    );
+              },
+            ),
+          ],
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () {
-            ref.read(subtitleProvider.notifier).resetOffset();
-          },
-          child: const Text(
-            'إعادة تعيين (0ms)',
-            style: TextStyle(color: Colors.amber),
-          ),
+          onPressed: () =>
+              ref.read(subtitleWorkspaceProvider.notifier).resetOffset(),
+          child: const Text('تصفير', style: TextStyle(color: AppColors.warning)),
         ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.primary,
             foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
           ),
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('تم'),
         ),
       ],
-    );
-  }
-
-  Widget _buildStepButton(String label, int deltaMs) {
-    return OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.textPrimary,
-        side: const BorderSide(color: Colors.white24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      ),
-      onPressed: () {
-        ref
-            .read(subtitleProvider.notifier)
-            .adjustOffset(Duration(milliseconds: deltaMs));
-      },
-      child: Text(label, style: const TextStyle(fontSize: 12)),
     );
   }
 }

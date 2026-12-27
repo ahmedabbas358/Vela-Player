@@ -1,10 +1,15 @@
-import '../models/unified_subtitle_cue.dart';
 import '../models/subtitle_health_report.dart';
+import '../models/unified_subtitle_cue.dart';
 
 /// Heuristic evaluation and auto-repair engine for subtitle tracks.
 class SubtitleHealthEvaluator {
   static const double maxRecommendedCps = 21.0;
   static const int minReadableDurationMs = 400;
+
+  // Common UTF-8-as-Latin1 mojibake signatures for Arabic/French/Spanish/Russian.
+  static final RegExp _mojibakeRegex = RegExp(
+    r'(?:\uFFFD|Ø[§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿]|Ù[€‚ƒ„…†‡ˆ‰Š‹Œ]|Ã[©¨ª«®¯±²³´µ¶¸¹º¼½¾¿¡¢£¤¥¦§])',
+  );
 
   /// Evaluates subtitle quality and computes an overall health score (0-100).
   static SubtitleHealthReport evaluate(List<UnifiedSubtitleCue> cues) {
@@ -31,14 +36,12 @@ class SubtitleHealthEvaluator {
     for (int i = 0; i < cues.length; i++) {
       final cue = cues[i];
 
-      // Check negative or zero duration
       if (cue.endMs <= cue.startMs) {
         negativeDurations++;
       } else if (cue.durationMs < minReadableDurationMs) {
         shortFlashes++;
       }
 
-      // Check overlap with previous cue
       if (i > 0) {
         final prevCue = cues[i - 1];
         if (cue.startMs < prevCue.endMs) {
@@ -46,40 +49,36 @@ class SubtitleHealthEvaluator {
         }
       }
 
-      // Check reading speed
       if (cue.readingSpeedCps > maxRecommendedCps) {
         excessiveSpeed++;
       }
 
-      // Check for broken characters / replacement glyphs
-      if (cue.text.contains('\uFFFD') || cue.text.contains('?')) {
+      // Accurate encoding artifact detection (normal '?' punctuation is NOT an error!)
+      if (_mojibakeRegex.hasMatch(cue.text)) {
         brokenEncodings++;
       }
     }
 
-    // Deduct penalties
     int penalties = 0;
     if (overlaps > 0) {
       penalties += (overlaps * 3).clamp(5, 25);
-      issues.add('$overlaps overlapping dialogue cues detected');
+      issues.add('تم رصد $overlaps تداخل زمني بين الأسطر');
     }
     if (negativeDurations > 0) {
       penalties += (negativeDurations * 5).clamp(10, 30);
-      issues.add('$negativeDurations cues with invalid/negative timestamps');
+      issues.add('$negativeDurations سطر بتوقيت غير صالح أو مدة سالبة/صفرية');
     }
     if (shortFlashes > 0) {
       penalties += (shortFlashes * 2).clamp(5, 15);
-      issues.add('$shortFlashes cues flash too briefly (<400ms)');
+      issues.add('$shortFlashes ومضة سريعة جداً (أقل من 400 مللي ثانية)');
     }
     if (excessiveSpeed > 0) {
       penalties += (excessiveSpeed * 2).clamp(5, 20);
-      issues.add(
-          '$excessiveSpeed cues exceed comfortable reading speed (>21 cps)');
+      issues.add('$excessiveSpeed سطر بسرعة قراءة مرتفعة (>21 حرف/ثانية)');
     }
     if (brokenEncodings > 0) {
       penalties += (brokenEncodings * 5).clamp(10, 35);
-      issues
-          .add('$brokenEncodings cues contain broken text encoding artifacts');
+      issues.add('$brokenEncodings سطر يحتوي على رموز ترميز تالفة (Mojibake)');
     }
 
     final score = (100 - penalties).clamp(0, 100);
@@ -96,11 +95,10 @@ class SubtitleHealthEvaluator {
     );
   }
 
-  /// Automatically fixes common subtitle anomalies (overlaps, negative duration, micro flashes).
+  /// Automatically fixes common subtitle anomalies (overlaps, negative duration, micro flashes, ordering).
   static List<UnifiedSubtitleCue> autoRepair(List<UnifiedSubtitleCue> cues) {
     if (cues.isEmpty) return [];
 
-    // Sort cues chronologically so overlap adjustments are strictly ordered
     final sorted = List<UnifiedSubtitleCue>.from(cues)
       ..sort((a, b) => a.startMs.compareTo(b.startMs));
 
@@ -109,18 +107,15 @@ class SubtitleHealthEvaluator {
     for (int i = 0; i < sorted.length; i++) {
       var cue = sorted[i];
 
-      // Fix negative or zero durations
       if (cue.endMs <= cue.startMs) {
         final calculatedDur = (cue.text.length * 65).clamp(1200, 5000);
         cue = cue.copyWith(endMs: cue.startMs + calculatedDur);
       }
 
-      // Fix micro flashes (less than 400ms)
       if (cue.durationMs < minReadableDurationMs) {
         cue = cue.copyWith(endMs: cue.startMs + minReadableDurationMs);
       }
 
-      // Fix overlaps with previous cue
       if (repaired.isNotEmpty) {
         final prevIndex = repaired.length - 1;
         final prev = repaired[prevIndex];
@@ -129,10 +124,17 @@ class SubtitleHealthEvaluator {
           final minEnd = prev.startMs + 100;
           final adjustedPrevEnd = targetEnd >= minEnd ? targetEnd : minEnd;
           repaired[prevIndex] = prev.copyWith(endMs: adjustedPrevEnd);
+          if (cue.startMs < adjustedPrevEnd) {
+            final dur = cue.durationMs.clamp(minReadableDurationMs, 6000);
+            cue = cue.copyWith(
+              startMs: adjustedPrevEnd + 25,
+              endMs: adjustedPrevEnd + 25 + dur,
+            );
+          }
         }
       }
 
-      repaired.add(cue);
+      repaired.add(cue.copyWith(index: repaired.length + 1));
     }
 
     return repaired;

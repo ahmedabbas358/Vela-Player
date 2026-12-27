@@ -20,7 +20,7 @@
 - **AI Character & Visual Styling**: Automatic extraction of character hair, eye, and costume palettes in anime and live-action, paired with an automated **Readability Guard** ensuring WCAG AAA contrast.
 - **Context-Aware Translation**: Multi-sentence contextual dialogue translation with custom Project Glossaries and Translation Memory.
 - **Local-First Privacy**: Complete offline playback and subtitle editing. Zero full-video uploads. Zero user tracking.
-- **Monetization**: Ad-free video player on the Free tier, with symbolic Plus ($1.99/mo) and Pro ($4.99/mo) plans powered by Google Play Billing 9.1+ and Apple StoreKit 2.
+- **100% Free & Open**: Zero subscriptions, zero paywalls, zero ads — every player, styling, multi-site subtitle search, and translation feature is completely unlocked.
 
 ---
 
@@ -125,4 +125,3 @@ Contributions are welcome! Please read through our [Pull Request Template](.gith
 ## 6. License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
->>>>>>> a029898 (feat(baseline): bootstrap Vela Player commercial architecture, design system, subtitle engine, backend, CI/CD, and docs)
