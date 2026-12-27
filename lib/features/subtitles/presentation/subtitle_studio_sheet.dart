@@ -69,7 +69,14 @@ class _SubtitleStudioSheetState extends State<SubtitleStudioSheet> {
                   ),
                 ),
                 SegmentedButton<int>(
-                  visualDensity: VisualDensity.compact,
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                  ),
                   segments: const [
                     ButtonSegment(value: 0, label: Text('التنسيق', style: TextStyle(fontSize: 11))),
                     ButtonSegment(value: 1, label: Text('الشخصيات', style: TextStyle(fontSize: 11))),
