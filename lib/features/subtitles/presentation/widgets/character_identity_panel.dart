@@ -53,8 +53,13 @@ class FrameColorAnalyzer {
 /// followed by auto-discovered and saved character identities (optional manual edits).
 class CharacterIdentityPanel extends ConsumerWidget {
   final Future<Uint8List?> Function()? onCaptureCurrentFrame;
+  final VoidCallback? onAnalyzeNow;
 
-  const CharacterIdentityPanel({super.key, this.onCaptureCurrentFrame});
+  const CharacterIdentityPanel({
+    super.key,
+    this.onCaptureCurrentFrame,
+    this.onAnalyzeNow,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -66,7 +71,7 @@ class CharacterIdentityPanel extends ConsumerWidget {
       padding: const EdgeInsets.all(14),
       children: [
         // Zero-wait Automatic Real-Time AI Coloring Center (no image upload required!)
-        const RealtimeAiColoringControls(),
+        RealtimeAiColoringControls(onAnalyzeNow: onAnalyzeNow),
         const Divider(height: 28),
         const Text(
           'إدارة الشخصيات المحفوظة (اختياري)',

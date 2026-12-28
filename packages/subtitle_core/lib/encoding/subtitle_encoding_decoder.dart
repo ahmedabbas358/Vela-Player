@@ -40,9 +40,13 @@ class SubtitleEncodingDecoder {
       // Not valid UTF-8 — fall through to legacy single-byte detection.
     }
 
-    // 6. Score Windows-1256 (Arabic) vs Windows-1252 (Western) vs Windows-1251 (Cyrillic)
-    final arabicScore = _arabicByteLikelihood(bytes);
-    if (arabicScore > 0.08) {
+    // 6. Score ISO-8859-6 (Arabic) vs Windows-1256 (Arabic) vs Windows-1251 (Cyrillic)
+    final iso6Score = _iso88596Likelihood(bytes);
+    final win1256Score = _arabicByteLikelihood(bytes);
+    if (iso6Score > 0.08 && iso6Score > win1256Score * 1.15) {
+      return decodeIso88596(bytes);
+    }
+    if (win1256Score > 0.08) {
       return decodeWindows1256(bytes);
     }
 
@@ -73,7 +77,12 @@ class SubtitleEncodingDecoder {
       utf8.decode(bytes, allowMalformed: false);
       return 'UTF-8';
     } catch (_) {}
-    if (_arabicByteLikelihood(bytes) > 0.08) return 'Windows-1256 (Arabic)';
+    final iso6Score = _iso88596Likelihood(bytes);
+    final win1256Score = _arabicByteLikelihood(bytes);
+    if (iso6Score > 0.08 && iso6Score > win1256Score * 1.15) {
+      return 'ISO-8859-6 (Arabic)';
+    }
+    if (win1256Score > 0.08) return 'Windows-1256 (Arabic)';
     if (_cyrillicByteLikelihood(bytes) > 0.15) {
       return 'Windows-1251 (Cyrillic)';
     }
@@ -117,8 +126,9 @@ class SubtitleEncodingDecoder {
     for (final b in bytes) {
       if (b >= 0x80) {
         highBytes++;
-        // Windows-1256 Arabic letters occupy 0xC1..0xDA, 0xE1..0xE6, 0xEC..0xF3
+        // Windows-1256 Arabic letters occupy 0xC1..0xDA, 0xDD..0xDF, 0xE1..0xE6, 0xEC..0xF3
         if ((b >= 0xC1 && b <= 0xDA) ||
+            (b >= 0xDD && b <= 0xDF) ||
             (b >= 0xE1 && b <= 0xE6) ||
             (b >= 0xEC && b <= 0xF3)) {
           arabicCore++;
@@ -194,6 +204,49 @@ class SubtitleEncodingDecoder {
       if (b >= 0xC0) return 0x0410 + (b - 0xC0);
       if (b == 0xA8) return 0x0401;
       if (b == 0xB8) return 0x0451;
+      return b;
+    });
+    return String.fromCharCodes(codeUnits);
+  }
+
+  /// ISO-8859-6 maps Arabic letters straight to Unicode `U+0621..U+063A` (0xC1..0xDA)
+  /// and `U+0640..U+0652` (0xE0..0xF2), differing from Windows-1256 in 0xE0..0xF2
+  /// (e.g. Lam=0xE4, Meem=0xE5, Noon=0xE6, Haa=0xE7, Waw=0xE8, Yaa=0xEA).
+  static double _iso88596Likelihood(Uint8List bytes) {
+    int hits = 0;
+    int isoOnlyMarkers = 0;
+    int win1256OnlyMarkers = 0;
+    for (final b in bytes) {
+      if ((b >= 0xC1 && b <= 0xDA) || (b >= 0xE0 && b <= 0xF2)) {
+        hits++;
+        // Bytes E7 (Haa), E8 (Waw), E9 (Alef Maksura), EA (Yaa) are Arabic in ISO-8859-6
+        // whereas Windows-1256 puts Latin accents there and Arabic at E5-E6/EC-ED.
+        if (b == 0xE7 || b == 0xE8 || b == 0xE9 || b == 0xEA) {
+          isoOnlyMarkers++;
+        }
+      } else if (b == 0xAC || b == 0xBB) {
+        // 0xAC (Arabic comma) and 0xBB (Arabic semicolon) are ISO-8859-6 exclusive;
+        // 0xBF (Arabic question mark) is shared with Windows-1256 and intentionally excluded.
+        isoOnlyMarkers++;
+      } else if ((b >= 0xDB && b <= 0xDF) || b == 0xA1 || b == 0xBA) {
+        // 0xDB..0xDF are unassigned in ISO-8859-6; 0xA1 and 0xBA are Windows-1256 Arabic punctuation.
+        win1256OnlyMarkers++;
+      }
+    }
+    if (bytes.isEmpty || isoOnlyMarkers == 0) return 0.0;
+    if (win1256OnlyMarkers > isoOnlyMarkers) return 0.0;
+    return (hits + isoOnlyMarkers * 2) / (bytes.length * 1.3);
+  }
+
+  static String decodeIso88596(Uint8List bytes) {
+    final codeUnits = List<int>.generate(bytes.length, (i) {
+      final b = bytes[i];
+      if (b < 0x80 || b == 0xA0 || b == 0xA4 || b == 0xAD) return b;
+      if (b == 0xAC) return 0x060C; // Arabic comma
+      if (b == 0xBB) return 0x061B; // Arabic semicolon
+      if (b == 0xBF) return 0x061F; // Arabic question mark
+      if (b >= 0xC1 && b <= 0xDA) return 0x0600 + (b - 0xA0); // 0x0621..0x063A
+      if (b >= 0xE0 && b <= 0xF2) return 0x0600 + (b - 0xA0); // 0x0640..0x0652
       return b;
     });
     return String.fromCharCodes(codeUnits);

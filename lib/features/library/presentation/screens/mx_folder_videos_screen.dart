@@ -131,7 +131,28 @@ class MxVideoTile extends ConsumerWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (item.backdropPath != null &&
+            if (entry.isAudioOnly)
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                    colors: [
+                      const Color(0xFF312E81),
+                      AppColors.accent.withValues(alpha: 0.35),
+                      const Color(0xFF0C111E),
+                    ],
+                  ),
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.music_note_rounded,
+                    color: AppColors.accentNeon,
+                    size: 30,
+                  ),
+                ),
+              )
+            else if (item.backdropPath != null &&
                 item.backdropPath!.startsWith('http'))
               Image.network(
                 item.backdropPath!,
@@ -566,20 +587,24 @@ class _MxFolderVideosScreenState extends ConsumerState<MxFolderVideosScreen> {
                     crossAxisSpacing: 10,
                     childAspectRatio: 0.92,
                   ),
-                  itemBuilder: (_, i) => MxVideoTile(
-                    entry: list[i],
-                    playlist: playlist,
-                    indexInPlaylist: i,
-                    isGrid: true,
+                  itemBuilder: (_, i) => RepaintBoundary(
+                    child: MxVideoTile(
+                      entry: list[i],
+                      playlist: playlist,
+                      indexInPlaylist: i,
+                      isGrid: true,
+                    ),
                   ),
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
                   itemCount: list.length,
-                  itemBuilder: (_, i) => MxVideoTile(
-                    entry: list[i],
-                    playlist: playlist,
-                    indexInPlaylist: i,
+                  itemBuilder: (_, i) => RepaintBoundary(
+                    child: MxVideoTile(
+                      entry: list[i],
+                      playlist: playlist,
+                      indexInPlaylist: i,
+                    ),
                   ),
                 ),
     );

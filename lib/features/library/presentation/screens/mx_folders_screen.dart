@@ -44,8 +44,9 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
   Future<void> _openLocalFile() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const [
-        'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'ts', 'm4v', 'wmv', '3gp',
+      allowedExtensions: [
+        ...LocalMediaScannerNotifier.videoExtensions,
+        ...LocalMediaScannerNotifier.audioExtensions,
       ],
     );
     if (files.isEmpty || files.first.path == null || !mounted) return;
@@ -237,6 +238,8 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
           return e.item.isFavorite;
         case 'anime':
           return e.item.type == MediaType.anime;
+        case 'audio':
+          return e.isAudioOnly;
         default:
           return true;
       }
@@ -465,6 +468,7 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
                 _filterChip('new', 'جديد'),
                 _filterChip('favorites', 'المفضلة'),
                 _filterChip('anime', 'الأنمي'),
+                _filterChip('audio', 'صوتيات'),
               ],
             ),
           ),
@@ -767,11 +771,13 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
           crossAxisSpacing: 10,
           childAspectRatio: 0.92,
         ),
-        itemBuilder: (_, i) => MxVideoTile(
-          entry: list[i],
-          playlist: playlist,
-          indexInPlaylist: i,
-          isGrid: true,
+        itemBuilder: (_, i) => RepaintBoundary(
+          child: MxVideoTile(
+            entry: list[i],
+            playlist: playlist,
+            indexInPlaylist: i,
+            isGrid: true,
+          ),
         ),
       );
     }
@@ -779,10 +785,12 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 88),
       itemCount: list.length,
-      itemBuilder: (_, i) => MxVideoTile(
-        entry: list[i],
-        playlist: playlist,
-        indexInPlaylist: i,
+      itemBuilder: (_, i) => RepaintBoundary(
+        child: MxVideoTile(
+          entry: list[i],
+          playlist: playlist,
+          indexInPlaylist: i,
+        ),
       ),
     );
   }

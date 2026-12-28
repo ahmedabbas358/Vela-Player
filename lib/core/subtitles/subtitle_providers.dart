@@ -27,6 +27,8 @@ class SubtitleWorkspaceState {
   final TranslationQualityReport? lastTranslationReport;
   final String? lastTranslationEngines;
   final String? lastError;
+  final bool usingEmbeddedLiveTrack;
+  final String? embeddedTrackLabel;
 
   const SubtitleWorkspaceState({
     this.document,
@@ -56,6 +58,8 @@ class SubtitleWorkspaceState {
     this.lastTranslationReport,
     this.lastTranslationEngines,
     this.lastError,
+    this.usingEmbeddedLiveTrack = false,
+    this.embeddedTrackLabel,
   });
 
   List<UnifiedSubtitleCue> get cues => document?.cues ?? const [];
@@ -64,6 +68,7 @@ class SubtitleWorkspaceState {
 
   bool get hasDualSubtitles =>
       secondaryCues.isNotEmpty ||
+      activeSecondaryCue != null ||
       cues.any((c) => c.originalText != null && c.originalText!.isNotEmpty);
 
   bool get canUndo =>
@@ -98,7 +103,9 @@ class SubtitleWorkspaceState {
     Duration? offset,
     bool? isVisible,
     String? fileName,
+    bool clearFileName = false,
     String? filePath,
+    bool clearFilePath = false,
     String? encodingName,
     SubtitleHealthReport? healthReport,
     bool? isTranslating,
@@ -108,6 +115,9 @@ class SubtitleWorkspaceState {
     String? lastTranslationEngines,
     String? lastError,
     bool clearError = false,
+    bool? usingEmbeddedLiveTrack,
+    String? embeddedTrackLabel,
+    bool clearEmbeddedLabel = false,
   }) {
     return SubtitleWorkspaceState(
       document: clearDocument ? null : (document ?? this.document),
@@ -124,8 +134,8 @@ class SubtitleWorkspaceState {
       customPresets: customPresets ?? this.customPresets,
       offset: offset ?? this.offset,
       isVisible: isVisible ?? this.isVisible,
-      fileName: fileName ?? this.fileName,
-      filePath: filePath ?? this.filePath,
+      fileName: clearFileName ? null : (fileName ?? this.fileName),
+      filePath: clearFilePath ? null : (filePath ?? this.filePath),
       encodingName: encodingName ?? this.encodingName,
       healthReport: healthReport ?? this.healthReport,
       isTranslating: isTranslating ?? this.isTranslating,
@@ -137,6 +147,11 @@ class SubtitleWorkspaceState {
       lastTranslationEngines:
           lastTranslationEngines ?? this.lastTranslationEngines,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      usingEmbeddedLiveTrack:
+          usingEmbeddedLiveTrack ?? this.usingEmbeddedLiveTrack,
+      embeddedTrackLabel: clearEmbeddedLabel
+          ? null
+          : (embeddedTrackLabel ?? this.embeddedTrackLabel),
     );
   }
 }
@@ -205,9 +220,113 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
       style: updatedStyle,
       clearActiveCue: true,
       clearError: true,
+      usingEmbeddedLiveTrack: false,
+      clearEmbeddedLabel: true,
     );
 
     updatePosition(Duration(milliseconds: _lastPositionMs));
+  }
+
+  /// Switches workspace into live embedded MKV/MP4 subtitle mode so internal
+  /// text subtitles route straight into SubtitleOverlay & VelaColorNet.
+  void activateEmbeddedSubtitleMode({String? trackLabel}) {
+    state = state.copyWith(
+      clearDocument: true,
+      clearFileName: true,
+      clearFilePath: true,
+      clearActiveCue: true,
+      clearActiveSecondaryCue: true,
+      encodingName: 'Embedded',
+      usingEmbeddedLiveTrack: true,
+      embeddedTrackLabel: trackLabel ?? 'ترجمة مدمجة',
+    );
+  }
+
+  /// Updates the live embedded subtitle text emitted by libmpv `stream.subtitle`.
+  /// Returns true if the active dialogue line changed (used to trigger immediate AI frame capture!).
+  bool updateEmbeddedLiveSubtitle(
+    String primary,
+    String secondary, {
+    String? trackLabel,
+  }) {
+    // External loaded subtitle files take precedence unless user explicitly picked an internal track.
+    if (state.hasCues && !state.usingEmbeddedLiveTrack) return false;
+
+    final rawP = primary.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+    final rawS = secondary.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+
+    if (rawP.isEmpty && rawS.isEmpty) {
+      if (state.activeCue != null || state.activeSecondaryCue != null) {
+        state = state.copyWith(
+          clearActiveCue: true,
+          clearActiveSecondaryCue: true,
+          usingEmbeddedLiveTrack: true,
+          embeddedTrackLabel: trackLabel ?? state.embeddedTrackLabel,
+        );
+      }
+      return false;
+    }
+
+    // Strip ASS override blocks {\...} for display text while keeping rawFormatting intact.
+    final strippedP = rawP
+        .replaceAll(RegExp(r'\{[^}]*\}'), '')
+        .replaceAll(r'\N', '\n')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\h', ' ')
+        .trim();
+    final strippedS = rawS
+        .replaceAll(RegExp(r'\{[^}]*\}'), '')
+        .replaceAll(r'\N', '\n')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\h', ' ')
+        .trim();
+
+    if (strippedP.isEmpty && strippedS.isEmpty) return false;
+
+    String? speaker;
+    String displayText = strippedP;
+    final spMatch = RegExp(r'^([^:\n]{1,24}):\s+(.+)$', dotAll: true).firstMatch(strippedP);
+    if (spMatch != null && !spMatch.group(1)!.contains('  ')) {
+      speaker = spMatch.group(1)!.trim();
+      displayText = spMatch.group(2)!.trim();
+    }
+
+    final nextId = 'emb_${displayText.hashCode}';
+    if (state.usingEmbeddedLiveTrack &&
+        state.activeCue?.id == nextId &&
+        (state.activeSecondaryCue?.text ?? '') == strippedS) {
+      return false;
+    }
+
+    final cue = UnifiedSubtitleCue(
+      id: nextId,
+      index: 0,
+      startMs: _lastPositionMs,
+      endMs: _lastPositionMs + 5000,
+      text: displayText,
+      speakerName: speaker,
+      rawFormatting: rawP != displayText ? rawP : null,
+      isSfxOrMusic: displayText.startsWith('[') && displayText.endsWith(']'),
+    );
+    final secCue = strippedS.isNotEmpty
+        ? UnifiedSubtitleCue(
+            id: 'emb_sec_${strippedS.hashCode}',
+            index: 0,
+            startMs: _lastPositionMs,
+            endMs: _lastPositionMs + 5000,
+            text: strippedS,
+          )
+        : null;
+
+    state = state.copyWith(
+      activeCue: cue,
+      activeSecondaryCue: secCue,
+      clearActiveSecondaryCue: secCue == null,
+      usingEmbeddedLiveTrack: true,
+      embeddedTrackLabel: trackLabel ?? state.embeddedTrackLabel ?? 'ترجمة مدمجة',
+      encodingName: 'Embedded',
+    );
+    return true;
   }
 
   /// Load secondary subtitle track for simultaneous dual-subtitle display.
@@ -231,7 +350,7 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
     state = state.copyWith(clearSecondary: true, clearActiveSecondaryCue: true);
   }
 
-  /// Loads a subtitle file from disk with smart UTF-8/UTF-16/Windows-1256 decoding & ZIP unpacking.
+  /// Loads a subtitle file from disk with smart UTF-8/UTF-16/Windows-1256/ISO-8859-6 decoding & ZIP unpacking.
   Future<bool> loadFromFilePath(String path) async {
     try {
       final loaded = await SubtitleFileIo.readSubtitleFile(path);
@@ -255,6 +374,10 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
   /// Fast binary search active cue lookup for both primary & secondary tracks.
   void updatePosition(Duration position) {
     _lastPositionMs = position.inMilliseconds;
+    // Do NOT clear live embedded MKV/MP4 subtitles on position ticks!
+    if (state.usingEmbeddedLiveTrack && !state.hasCues) {
+      return;
+    }
     if (!state.isVisible || state.cues.isEmpty) {
       if (state.activeCue != null || state.activeSecondaryCue != null) {
         state = state.copyWith(
@@ -751,6 +874,22 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
       case 'vtt':
       case 'webvtt':
         return SubtitleSourceFormat.vtt;
+      case 'ttml':
+      case 'dfxp':
+      case 'xml':
+        return SubtitleSourceFormat.ttml;
+      case 'sbv':
+        return SubtitleSourceFormat.sbv;
+      case 'smi':
+      case 'sami':
+        return SubtitleSourceFormat.sami;
+      case 'lrc':
+        return SubtitleSourceFormat.lrc;
+      case 'sub':
+        return SubtitleSourceFormat.microDvd;
+      case 'mpl':
+      case 'mpl2':
+        return SubtitleSourceFormat.mpl2;
       default:
         return SubtitleSourceFormat.srt;
     }

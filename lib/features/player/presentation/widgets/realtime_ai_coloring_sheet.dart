@@ -13,14 +13,19 @@ import '../../../subtitles/presentation/widgets/subtitle_font_helper.dart';
 /// Accessible in 1 tap from the Player top bar AI pill, quick-action strip,
 /// Subtitle Studio, and Settings — zero image upload required!
 class RealtimeAiColoringSheet extends ConsumerWidget {
-  const RealtimeAiColoringSheet({super.key});
+  final VoidCallback? onAnalyzeNow;
 
-  static Future<void> show(BuildContext context) {
+  const RealtimeAiColoringSheet({super.key, this.onAnalyzeNow});
+
+  static Future<void> show(
+    BuildContext context, {
+    VoidCallback? onAnalyzeNow,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const RealtimeAiColoringSheet(),
+      builder: (_) => RealtimeAiColoringSheet(onAnalyzeNow: onAnalyzeNow),
     );
   }
 
@@ -76,8 +81,11 @@ class RealtimeAiColoringSheet extends ConsumerWidget {
             ),
           ),
           const Divider(height: 1),
-          const Expanded(
-            child: RealtimeAiColoringControls(scrollable: true),
+          Expanded(
+            child: RealtimeAiColoringControls(
+              scrollable: true,
+              onAnalyzeNow: onAnalyzeNow,
+            ),
           ),
         ],
       ),
@@ -88,8 +96,13 @@ class RealtimeAiColoringSheet extends ConsumerWidget {
 /// Reusable control center embedded inside RealtimeAiColoringSheet & CharacterIdentityPanel.
 class RealtimeAiColoringControls extends ConsumerWidget {
   final bool scrollable;
+  final VoidCallback? onAnalyzeNow;
 
-  const RealtimeAiColoringControls({super.key, this.scrollable = false});
+  const RealtimeAiColoringControls({
+    super.key,
+    this.scrollable = false,
+    this.onAnalyzeNow,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -200,6 +213,21 @@ class RealtimeAiColoringControls extends ConsumerWidget {
                           ? AppColors.success
                           : AppColors.warning,
                     ),
+                  _badge(
+                    'المصدر: ${rt.captureSource.labelAr}',
+                    rt.captureSource == FrameCaptureSource.none
+                        ? AppColors.textMuted
+                        : AppColors.accent,
+                  ),
+                  _badge(
+                    'ΔE ${rt.heldOutDeltaE.toStringAsFixed(2)} • WCAG ${rt.heldOutWcagAaPct.toStringAsFixed(0)}%',
+                    AppColors.primaryLight,
+                  ),
+                  if (rt.candidateCount > 0)
+                    _badge(
+                      'المكتشفين: ${rt.candidateCount}',
+                      AppColors.amberHighlight,
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -269,8 +297,60 @@ class RealtimeAiColoringControls extends ConsumerWidget {
                   ),
                 ),
               ],
+              if (onAnalyzeNow != null) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.center,
+                  child: FilledButton.tonalIcon(
+                    onPressed: onAnalyzeNow,
+                    icon: const Icon(Icons.camera_enhance_rounded, size: 16),
+                    label: const Text(
+                      'تحليل الإطار الآن',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
+        ),
+        const SizedBox(height: 14),
+
+        // Quick AI Presets
+        const Text(
+          'قوالب ذكاء سريعة (AI Presets)',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.face_retouching_natural_rounded, size: 15),
+              label: const Text('أنمي شعر', style: TextStyle(fontSize: 11.5)),
+              onPressed: () =>
+                  notifier.applyPreset(RealtimeColoringConfig.animeExactHair),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.visibility_rounded, size: 15),
+              label: const Text('أنمي عين', style: TextStyle(fontSize: 11.5)),
+              onPressed: () =>
+                  notifier.applyPreset(RealtimeColoringConfig.animeExactEye),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.auto_awesome_rounded, size: 15),
+              label: const Text('فانسب مزدوج', style: TextStyle(fontSize: 11.5)),
+              onPressed: () =>
+                  notifier.applyPreset(RealtimeColoringConfig.fansubCinema),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.battery_saver_rounded, size: 15),
+              label: const Text('توفير طاقة', style: TextStyle(fontSize: 11.5)),
+              onPressed: () =>
+                  notifier.applyPreset(RealtimeColoringConfig.batterySaver),
+            ),
+          ],
         ),
         const SizedBox(height: 14),
 
@@ -506,7 +586,7 @@ class RealtimeAiColoringControls extends ConsumerWidget {
                 final next = stored.colorStrategy == CharacterColorStrategy.hair
                     ? CharacterColorStrategy.eye
                     : CharacterColorStrategy.hair;
-                repo.upsert(stored);
+                repo.upsert(stored.copyWith(isLocked: true));
                 repo.updateColorStrategy(
                   characterId: stored.characterId,
                   strategy: next,

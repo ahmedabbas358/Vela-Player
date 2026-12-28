@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:subtitle_core/subtitle_core.dart';
 
+import '../../../../core/ai/realtime_coloring_provider.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/subtitles/subtitle_providers.dart';
 import '../subtitle_overlay.dart';
@@ -317,14 +318,69 @@ class _SubtitleStyleEditorState extends ConsumerState<SubtitleStyleEditor>
           }).toList(),
         ),
         const Divider(height: 28),
-        _buildSliderRow(
-          label: 'حجم الخط',
-          valueLabel: '${style.fontSize.toInt()} px',
-          value: style.fontSize,
-          min: 14,
-          max: 44,
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'حجم الخط',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'تصغير الخط',
+              icon: const Icon(Icons.text_decrease_rounded, size: 19),
+              onPressed: () => _update(
+                style.copyWith(fontSize: (style.fontSize - 2).clamp(12.0, 52.0)),
+              ),
+            ),
+            Text(
+              '${style.fontSize.toInt()} px',
+              style: const TextStyle(
+                color: AppColors.accent,
+                fontWeight: FontWeight.bold,
+                fontSize: 12.5,
+                fontFamily: 'monospace',
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'تكبير الخط',
+              icon: const Icon(Icons.text_increase_rounded, size: 19),
+              onPressed: () => _update(
+                style.copyWith(fontSize: (style.fontSize + 2).clamp(12.0, 52.0)),
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          min: 12,
+          max: 52,
+          value: style.fontSize.clamp(12.0, 52.0),
           onChanged: (v) => _update(style.copyWith(fontSize: v)),
         ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final preset in const [
+              ('صغير 18', 18.0),
+              ('متوسط 23', 23.0),
+              ('كبير 30', 30.0),
+              ('ضخم 38', 38.0),
+              ('سينمائي 44', 44.0),
+            ])
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(preset.$1, style: const TextStyle(fontSize: 11)),
+                selected: (style.fontSize - preset.$2).abs() < 1.0,
+                selectedColor: AppColors.primary,
+                backgroundColor: AppColors.surfaceVariant,
+                onSelected: (_) => _update(style.copyWith(fontSize: preset.$2)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
         _buildSliderRow(
           label: 'سماكة الخط (Weight)',
           valueLabel: '${style.fontWeight}',
@@ -562,6 +618,23 @@ class _SubtitleStyleEditorState extends ConsumerState<SubtitleStyleEditor>
               max: 22,
               onChanged: (v) => _update(style.copyWith(glassBlurSigma: v)),
             ),
+          _buildSliderRow(
+            label: 'حشوة أفقية للصندوق',
+            valueLabel: '${style.boxPaddingHorizontal.round()} px',
+            value: style.boxPaddingHorizontal,
+            min: 4,
+            max: 32,
+            onChanged: (v) =>
+                _update(style.copyWith(boxPaddingHorizontal: v)),
+          ),
+          _buildSliderRow(
+            label: 'حشوة رأسية للصندوق',
+            valueLabel: '${style.boxPaddingVertical.round()} px',
+            value: style.boxPaddingVertical,
+            min: 2,
+            max: 20,
+            onChanged: (v) => _update(style.copyWith(boxPaddingVertical: v)),
+          ),
         ],
       ],
     );
@@ -611,6 +684,97 @@ class _SubtitleStyleEditorState extends ConsumerState<SubtitleStyleEditor>
           value: style.showSpeakerBadge,
           onChanged: (v) => _update(style.copyWith(showSpeakerBadge: v)),
         ),
+        if (style.showSpeakerBadge)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceVariant,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.hairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'إعدادات أيقونة وشارة الترجمة',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final opt in const [
+                      (SubtitleBadgeIconStyle.hairEyeDual, 'شعر + عين'),
+                      (SubtitleBadgeIconStyle.colorDot, 'نقطة لون'),
+                      (SubtitleBadgeIconStyle.person, 'شخصية'),
+                      (SubtitleBadgeIconStyle.sparkle, 'شرارة AI'),
+                      (SubtitleBadgeIconStyle.mic, 'مايكروفون'),
+                      (SubtitleBadgeIconStyle.avatarLetter, 'حرف الشخصية'),
+                      (SubtitleBadgeIconStyle.none, 'بدون أيقونة'),
+                    ])
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
+                        selected: style.speakerBadgeIconStyle == opt.$1,
+                        selectedColor: AppColors.primary,
+                        backgroundColor: AppColors.surface,
+                        onSelected: (_) => _update(
+                          style.copyWith(speakerBadgeIconStyle: opt.$1),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'موضع الشارة',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 6),
+                SegmentedButton<SubtitleBadgePlacement>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: SubtitleBadgePlacement.above,
+                      label: Text('فوق السطر', style: TextStyle(fontSize: 11)),
+                    ),
+                    ButtonSegment(
+                      value: SubtitleBadgePlacement.inlineStart,
+                      label: Text('بجانب السطر', style: TextStyle(fontSize: 11)),
+                    ),
+                    ButtonSegment(
+                      value: SubtitleBadgePlacement.hidden,
+                      label: Text('إخفاء', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                  selected: {style.speakerBadgePlacement},
+                  onSelectionChanged: (sel) => _update(
+                    style.copyWith(speakerBadgePlacement: sel.first),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildSliderRow(
+                  label: 'حجم الأيقونة والشارة',
+                  valueLabel: '${(style.speakerBadgeScale * 100).round()}%',
+                  value: style.speakerBadgeScale,
+                  min: 0.6,
+                  max: 1.6,
+                  onChanged: (v) =>
+                      _update(style.copyWith(speakerBadgeScale: v)),
+                ),
+                _buildSliderRow(
+                  label: 'شفافية الشارة',
+                  valueLabel: '${(style.speakerBadgeOpacity * 100).round()}%',
+                  value: style.speakerBadgeOpacity,
+                  min: 0.2,
+                  max: 1.0,
+                  onChanged: (v) =>
+                      _update(style.copyWith(speakerBadgeOpacity: v)),
+                ),
+              ],
+            ),
+          ),
         if (speakers.isNotEmpty) ...[
           const SizedBox(height: 8),
           Row(
@@ -1065,6 +1229,7 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ws = ref.watch(subtitleWorkspaceProvider);
+    final rt = ref.watch(realtimeColoringProvider);
     final style = ws.style;
     final sampleCue = ws.activeCue ?? (ws.cues.isNotEmpty ? ws.cues.first : null);
     final primaryText =
@@ -1073,8 +1238,14 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
         ? (sampleCue?.originalText ?? 'Welcome to Vela Player • Smart Subtitle Studio!')
         : null;
 
+    final useLiveAi = rt.config.enabled && rt.hasLivePrediction;
     final sceneBg = _sceneGradient(style.previewSceneMode);
-    final estColor = _estimatedColor(style.previewSceneMode);
+    final estColor = useLiveAi
+        ? Color(rt.liveSceneBgArgb)
+        : _estimatedColor(style.previewSceneMode);
+    final aiDotColor = rt.config.enabled
+        ? Color(rt.hasLivePrediction ? rt.livePrimaryArgb : 0xFF22D3EE)
+        : Colors.white38;
 
     return Container(
       height: height,
@@ -1095,7 +1266,7 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Scene lighting selector chips
+          // Scene lighting selector chips + live AI toggle pill
           Positioned(
             top: 8,
             right: 8,
@@ -1106,6 +1277,49 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
                 _sceneChip(ref, style, SceneLightingMode.brightDay, 'ساطع'),
                 _sceneChip(ref, style, SceneLightingMode.colorfulAnime, 'أنمي'),
                 _sceneChip(ref, style, SceneLightingMode.sunset, 'غروب'),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => ref
+                      .read(realtimeColoringProvider.notifier)
+                      .toggleEnabled(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: rt.config.enabled ? aiDotColor : Colors.white24,
+                        width: 0.9,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: aiDotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          rt.config.enabled ? 'AI: نشط' : 'AI: متوقف',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1121,6 +1335,18 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
                     : null,
                 secondaryText: secondaryText,
                 speakerName: sampleCue?.speakerName ?? 'أليس',
+                liveMlPrimaryColor: useLiveAi ? Color(rt.livePrimaryArgb) : null,
+                liveMlOutlineColor: useLiveAi && rt.config.coloredOutlineEnabled
+                    ? Color(rt.liveOutlineArgb)
+                    : null,
+                liveMlGlowColor: useLiveAi ? Color(rt.liveGlowArgb) : null,
+                liveMlOutlineWidth: useLiveAi ? rt.liveOutlineWidth : null,
+                liveHairColor: useLiveAi
+                    ? Color(rt.liveHairArgb)
+                    : const Color(0xFF38BDF8),
+                liveEyeColor: useLiveAi
+                    ? Color(rt.liveEyeArgb)
+                    : const Color(0xFFF472B6),
                 isSfxOrMusic: sampleCue?.isSfxOrMusic ?? false,
                 style: style,
                 scaleFactor: 0.88,

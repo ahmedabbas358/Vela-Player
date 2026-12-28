@@ -101,5 +101,31 @@ Five six
       expect(restored.speakerColors['Eren'], equals(0xFF38BDF8));
       expect(restored.highlightKeywords, equals(['Vela', 'Attack']));
     });
+
+    test('SubtitleStyleConfig preserves badge icon/placement/scale/opacity and supports legacy JSON', () {
+      final orig = SubtitleStyleConfig.classicCinema.copyWith(
+        speakerBadgeIconStyle: SubtitleBadgeIconStyle.sparkle,
+        speakerBadgePlacement: SubtitleBadgePlacement.inlineStart,
+        speakerBadgeScale: 1.35,
+        speakerBadgeOpacity: 0.78,
+      );
+      final restored = SubtitleStyleConfig.fromJsonString(orig.toJsonString());
+      expect(restored.speakerBadgeIconStyle, equals(SubtitleBadgeIconStyle.sparkle));
+      expect(restored.speakerBadgePlacement, equals(SubtitleBadgePlacement.inlineStart));
+      expect(restored.speakerBadgeScale, closeTo(1.35, 1e-6));
+      expect(restored.speakerBadgeOpacity, closeTo(0.78, 1e-6));
+
+      // Legacy JSON missing new badge fields must fall back cleanly
+      final legacy = SubtitleStyleConfig.fromJson(const {
+        'id': 'legacy',
+        'name': 'Legacy',
+        'fontFamily': 'Cairo',
+        'fontSize': 22,
+      });
+      expect(legacy.speakerBadgeIconStyle, equals(SubtitleBadgeIconStyle.hairEyeDual));
+      expect(legacy.speakerBadgePlacement, equals(SubtitleBadgePlacement.above));
+      expect(legacy.speakerBadgeScale, equals(1.0));
+      expect(legacy.speakerBadgeOpacity, equals(0.92));
+    });
   });
 }

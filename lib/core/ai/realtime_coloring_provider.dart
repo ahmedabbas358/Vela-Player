@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:ai/ai.dart';
@@ -8,6 +9,17 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../characters/character_repository.dart';
 import '../preferences/app_preferences.dart';
+
+/// Identifies the live video frame source driving real-time character coloring.
+enum FrameCaptureSource {
+  none('بانتظار الإطار'),
+  gpuSurface('GPU Surface'),
+  mpvBgra('mpv BGRA'),
+  mpvJpeg('mpv JPEG');
+
+  final String labelAr;
+  const FrameCaptureSource(this.labelAr);
+}
 
 /// Immutable UI snapshot of the real-time ML speaking-character coloring system.
 class RealtimeColoringState {
@@ -41,6 +53,7 @@ class RealtimeColoringState {
   final VelaColorNetStrategy predictedStrategy;
   final int framesAnalyzed;
   final double lastLatencyMs;
+  final FrameCaptureSource captureSource;
   final List<CharacterProfile> sessionDiscovered;
 
   const RealtimeColoringState({
@@ -73,6 +86,7 @@ class RealtimeColoringState {
     this.predictedStrategy = VelaColorNetStrategy.hairFillEyeOutline,
     this.framesAnalyzed = 0,
     this.lastLatencyMs = 0.0,
+    this.captureSource = FrameCaptureSource.none,
     this.sessionDiscovered = const [],
   });
 
@@ -112,6 +126,7 @@ class RealtimeColoringState {
     VelaColorNetStrategy? predictedStrategy,
     int? framesAnalyzed,
     double? lastLatencyMs,
+    FrameCaptureSource? captureSource,
     List<CharacterProfile>? sessionDiscovered,
   }) {
     return RealtimeColoringState(
@@ -150,26 +165,28 @@ class RealtimeColoringState {
       predictedStrategy: predictedStrategy ?? this.predictedStrategy,
       framesAnalyzed: framesAnalyzed ?? this.framesAnalyzed,
       lastLatencyMs: lastLatencyMs ?? this.lastLatencyMs,
+      captureSource: captureSource ?? this.captureSource,
       sessionDiscovered: sessionDiscovered ?? this.sessionDiscovered,
     );
   }
 }
 
 class _BgraJob {
-  final Uint8List bgraBytes;
+  final TransferableTypedData data;
   final int width;
   final int height;
 
-  const _BgraJob(this.bgraBytes, this.width, this.height);
+  const _BgraJob(this.data, this.width, this.height);
 }
 
 RgbaFrame _subsampleBgraIsolate(_BgraJob job) {
+  final bytes = job.data.materialize().asUint8List();
   return RealtimeSpeakerVisionAnalyzer.subsampleBgra(
-    bgraBytes: job.bgraBytes,
+    bgraBytes: bytes,
     srcWidth: job.width,
     srcHeight: job.height,
-    targetWidth: 160,
-    targetHeight: 90,
+    targetWidth: 240,
+    targetHeight: 135,
   );
 }
 
@@ -219,9 +236,40 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
   }
 
   void updateConfig(RealtimeColoringConfig next) {
-    state = state.copyWith(config: next);
+    if (next.enabled && state.hasLivePrediction) {
+      final strict = next.mode == RealtimeColorMode.exactHair ||
+          next.mode == RealtimeColorMode.exactEye;
+      final prediction = _engine.model.predict(
+        VelaColorNetInput(
+          hairArgb: state.liveHairArgb,
+          eyeArgb: state.liveEyeArgb,
+          secondaryEyeArgb: state.liveSecondaryEyeArgb,
+          sceneBgArgb: state.liveSceneBgArgb,
+          modeHairWeight: next.effectiveHairWeight,
+          vibrancy: next.vibrancy,
+          fidelity: next.colorFidelity,
+          darkHairRatio: state.darkHairRatio,
+        ),
+        enforceStrictExactSource: strict,
+      );
+      state = state.copyWith(
+        config: next,
+        livePrimaryArgb: prediction.primaryArgb,
+        liveOutlineArgb: prediction.outlineArgb,
+        liveGlowArgb: prediction.glowArgb,
+        liveOutlineWidth: prediction.outlineWidth,
+        liveSecondaryGradientArgb: prediction.secondaryGradientArgb,
+        clearSecondaryGradient: prediction.secondaryGradientArgb == null,
+        contrastRatio: prediction.contrastRatio,
+        predictedStrategy: prediction.recommendedStrategy,
+      );
+    } else {
+      state = state.copyWith(config: next);
+    }
     _prefs?.saveRealtimeColoringConfig(next);
   }
+
+  void applyPreset(RealtimeColoringConfig preset) => updateConfig(preset);
 
   void toggleEnabled() {
     updateConfig(state.config.copyWith(enabled: !state.config.enabled));
@@ -261,6 +309,31 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
     );
   }
 
+  /// Zero-copy RGBA path for GPU `RepaintBoundary` captures (bypasses BGRA swap & isolate).
+  Future<RealtimeColoringResult?> processRgbaFrame({
+    required RgbaFrame frame,
+    FrameCaptureSource source = FrameCaptureSource.gpuSurface,
+    String? cueSpeakerName,
+    String? mediaKey,
+  }) async {
+    if (!state.config.enabled || _inFlight || !frame.isValid) return null;
+    _inFlight = true;
+    final sw = Stopwatch()..start();
+    try {
+      return _applyRgbaFrame(
+        frame,
+        sw,
+        source: source,
+        cueSpeakerName: cueSpeakerName,
+        mediaKey: mediaKey,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      _inFlight = false;
+    }
+  }
+
   /// Processes a raw libmpv BGRA frame (zero JPEG encoding!) off the main thread.
   Future<RealtimeColoringResult?> processRawBgraFrame({
     required Uint8List bgraBytes,
@@ -277,17 +350,30 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
     _inFlight = true;
     final sw = Stopwatch()..start();
     try {
-      final compact = bgraBytes.length > 220 * 120 * 4
-          ? await compute(_subsampleBgraIsolate, _BgraJob(bgraBytes, width, height))
+      final compact = bgraBytes.length > 260 * 150 * 4
+          ? await compute(
+              _subsampleBgraIsolate,
+              _BgraJob(
+                TransferableTypedData.fromList([bgraBytes]),
+                width,
+                height,
+              ),
+            )
           : RealtimeSpeakerVisionAnalyzer.subsampleBgra(
               bgraBytes: bgraBytes,
               srcWidth: width,
               srcHeight: height,
+              targetWidth: 240,
+              targetHeight: 135,
             );
       if (!compact.isValid || !mounted) return null;
+      if (RealtimeSpeakerVisionAnalyzer.computeMeanLuma(compact) <= 2.5) {
+        return null;
+      }
       return _applyRgbaFrame(
         compact,
         sw,
+        source: FrameCaptureSource.mpvBgra,
         cueSpeakerName: cueSpeakerName,
         mediaKey: mediaKey,
       );
@@ -310,7 +396,7 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
     try {
       final codec = await ui.instantiateImageCodec(
         imageBytes,
-        targetWidth: 160,
+        targetWidth: 240,
       );
       final frame = await codec.getNextFrame();
       final image = frame.image;
@@ -325,9 +411,13 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
         width: w,
         height: h,
       );
+      if (RealtimeSpeakerVisionAnalyzer.computeMeanLuma(rgba) <= 2.5) {
+        return null;
+      }
       return _applyRgbaFrame(
         rgba,
         sw,
+        source: FrameCaptureSource.mpvJpeg,
         cueSpeakerName: cueSpeakerName,
         mediaKey: mediaKey,
       );
@@ -341,6 +431,7 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
   RealtimeColoringResult _applyRgbaFrame(
     RgbaFrame compact,
     Stopwatch sw, {
+    required FrameCaptureSource source,
     String? cueSpeakerName,
     String? mediaKey,
   }) {
@@ -399,6 +490,7 @@ class RealtimeColoringNotifier extends StateNotifier<RealtimeColoringState> {
       predictedStrategy: res.predictedStrategy,
       framesAnalyzed: state.framesAnalyzed + 1,
       lastLatencyMs: sw.elapsedMicroseconds / 1000.0,
+      captureSource: source,
       sessionDiscovered: nextDiscovered,
     );
 

@@ -27,7 +27,16 @@ class SubtitleArchiveExtractor {
     'ass',
     'ssa',
     'vtt',
+    'webvtt',
     'sub',
+    'sbv',
+    'ttml',
+    'dfxp',
+    'xml',
+    'smi',
+    'sami',
+    'lrc',
+    'mpl',
   ];
 
   /// Automatically detects ZIP / GZIP / raw subtitle text and extracts subtitle files.

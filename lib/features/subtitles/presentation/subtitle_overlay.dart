@@ -168,6 +168,12 @@ class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
                   useLiveMl && rtState.liveSecondaryGradientArgb != null
                       ? Color(rtState.liveSecondaryGradientArgb!)
                       : null,
+              liveHairColor: useLiveMl
+                  ? Color(rtState.liveHairArgb)
+                  : _parseOptionalHex(matchedChar?.hairColorHex),
+              liveEyeColor: useLiveMl
+                  ? Color(rtState.liveEyeArgb)
+                  : _parseOptionalHex(matchedChar?.eyeColorHex),
               isSfxOrMusic: cue.isSfxOrMusic,
               style: style,
               scaleFactor: scale,
@@ -228,9 +234,10 @@ class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
               alignment: alignment,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: widget.enableDrag
-                    ? GestureDetector(
-                        behavior: HitTestBehavior.translucent,
+                child: RepaintBoundary(
+                  child: widget.enableDrag
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.translucent,
                         onScaleStart: (_) {
                           _pinchStartFontSize = style.fontSize;
                           _dragAccumDx = 0.0;
@@ -242,7 +249,7 @@ class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
                               _pinchStartFontSize != null) {
                             final nextSize =
                                 (_pinchStartFontSize! * details.scale)
-                                    .clamp(12.0, 48.0);
+                                    .clamp(12.0, 52.0);
                             ref
                                 .read(subtitleWorkspaceProvider.notifier)
                                 .updateStyle(style.copyWith(fontSize: nextSize));
@@ -291,6 +298,7 @@ class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
                         child: animated,
                       )
                     : IgnorePointer(child: animated),
+                ),
               ),
             ),
             if (_sizeToastValue != null)
@@ -340,6 +348,12 @@ class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
     }
     return null;
   }
+
+  Color? _parseOptionalHex(String? hex) {
+    if (hex == null || hex.trim().isEmpty) return null;
+    final parsed = RichTextParser.parseCssColor(hex);
+    return parsed != null ? Color(parsed) : null;
+  }
 }
 
 /// Reusable pixel-accurate subtitle cue renderer shared by VideoPlayerScreen & Styling Studio Preview.
@@ -355,6 +369,8 @@ class SubtitleCueVisual extends StatelessWidget {
   final Color? liveMlGlowColor;
   final double? liveMlOutlineWidth;
   final Color? liveMlGradientEndColor;
+  final Color? liveHairColor;
+  final Color? liveEyeColor;
   final bool isSfxOrMusic;
   final SubtitleStyleConfig style;
   final double scaleFactor;
@@ -374,6 +390,8 @@ class SubtitleCueVisual extends StatelessWidget {
     this.liveMlGlowColor,
     this.liveMlOutlineWidth,
     this.liveMlGradientEndColor,
+    this.liveHairColor,
+    this.liveEyeColor,
     this.isSfxOrMusic = false,
     required this.style,
     this.scaleFactor = 1.0,
@@ -511,6 +529,46 @@ class SubtitleCueVisual extends StatelessWidget {
 
     final glowColor = liveMlGlowColor ?? Color(style.glowColorArgb);
 
+    final badge = _buildSpeakerBadge(
+      baseColor: baseColor,
+      outlineColor: effectiveOutlineColor,
+      effectiveFontFamily: effectiveFontFamily,
+      effectiveFontSize: effectiveFontSize,
+    );
+
+    final primaryRich = Directionality(
+      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      child: _buildRichLine(
+        rawText: displayRaw,
+        fontFamily: effectiveFontFamily,
+        fontWeight: effectiveFontWeight,
+        isItalic: effectiveItalic,
+        fontSize: effectiveFontSize,
+        fillColor: baseColor,
+        outlineColor: effectiveOutlineColor,
+        outlineWidth: effectiveOutlineWidth * scaleFactor,
+        glowColor: glowColor,
+        textAlign: textAlign,
+        gradientEndColor: heteroSecondary ??
+            (style.enableGradientText && !isSfxOrMusic
+                ? Color(style.gradientEndColorArgb)
+                : null),
+      ),
+    );
+
+    final Widget primaryRow = (badge != null &&
+            style.speakerBadgePlacement == SubtitleBadgePlacement.inlineStart)
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              badge,
+              const SizedBox(width: 6),
+              Flexible(child: primaryRich),
+            ],
+          )
+        : primaryRich;
+
     final contentColumn = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: switch (style.textAlign) {
@@ -519,54 +577,14 @@ class SubtitleCueVisual extends StatelessWidget {
         SubtitleTextAlignMode.end => CrossAxisAlignment.end,
       },
       children: [
-        if (style.showSpeakerBadge &&
-            speakerName != null &&
-            speakerName!.trim().isNotEmpty)
+        if (badge != null &&
+            style.speakerBadgePlacement == SubtitleBadgePlacement.above)
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: baseColor.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: baseColor.withValues(alpha: 0.65),
-                  width: 0.8,
-                ),
-              ),
-              child: Text(
-                speakerName!.trim(),
-                style: SubtitleFontHelper.resolve(
-                  effectiveFontFamily,
-                  baseStyle: TextStyle(
-                    fontSize: (effectiveFontSize * 0.56).clamp(10, 14),
-                    fontWeight: FontWeight.w700,
-                    color: baseColor,
-                  ),
-                ),
-              ),
-            ),
+            child: badge,
           ),
 
-        Directionality(
-          textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-          child: _buildRichLine(
-            rawText: displayRaw,
-            fontFamily: effectiveFontFamily,
-            fontWeight: effectiveFontWeight,
-            isItalic: effectiveItalic,
-            fontSize: effectiveFontSize,
-            fillColor: baseColor,
-            outlineColor: effectiveOutlineColor,
-            outlineWidth: effectiveOutlineWidth * scaleFactor,
-            glowColor: glowColor,
-            textAlign: textAlign,
-            gradientEndColor: heteroSecondary ??
-                (style.enableGradientText && !isSfxOrMusic
-                    ? Color(style.gradientEndColorArgb)
-                    : null),
-          ),
-        ),
+        primaryRow,
 
         if (secondaryText != null && secondaryText!.trim().isNotEmpty) ...[
           SizedBox(height: style.dualSpacing * scaleFactor),
@@ -599,6 +617,178 @@ class SubtitleCueVisual extends StatelessWidget {
     );
 
     return _wrapBackground(constrained, effectiveBgMode, effectiveBgColor);
+  }
+
+  Widget? _buildSpeakerBadge({
+    required Color baseColor,
+    required Color outlineColor,
+    required String effectiveFontFamily,
+    required double effectiveFontSize,
+  }) {
+    if (!style.showSpeakerBadge ||
+        style.speakerBadgePlacement == SubtitleBadgePlacement.hidden ||
+        isSfxOrMusic) {
+      return null;
+    }
+
+    final cleanName = speakerName?.trim() ?? '';
+    final hasName = cleanName.isNotEmpty;
+    final hasLiveIcon = liveMlPrimaryColor != null &&
+        style.speakerBadgeIconStyle != SubtitleBadgeIconStyle.none;
+    if (!hasName && !hasLiveIcon) return null;
+
+    final badgeScale = style.speakerBadgeScale.clamp(0.6, 1.6);
+    final iconSize = (12.0 * badgeScale * scaleFactor).clamp(8.0, 26.0);
+    final labelSize = (effectiveFontSize * 0.54 * badgeScale).clamp(9.0, 22.0);
+    final opacity = style.speakerBadgeOpacity.clamp(0.2, 1.0);
+
+    Widget? iconWidget;
+    switch (style.speakerBadgeIconStyle) {
+      case SubtitleBadgeIconStyle.none:
+        if (!hasName) return null;
+        iconWidget = null;
+        break;
+      case SubtitleBadgeIconStyle.colorDot:
+        iconWidget = Container(
+          width: iconSize * 0.85,
+          height: iconSize * 0.85,
+          decoration: BoxDecoration(
+            color: baseColor,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: baseColor.withValues(alpha: 0.55),
+                blurRadius: 4,
+              ),
+            ],
+            border: Border.all(color: Colors.white54, width: 0.7),
+          ),
+        );
+        break;
+      case SubtitleBadgeIconStyle.hairEyeDual:
+        final hairDot = liveHairColor ?? baseColor;
+        final eyeDot = liveEyeColor ?? outlineColor;
+        final dot = iconSize * 0.82;
+        iconWidget = SizedBox(
+          width: dot * 1.55,
+          height: dot,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: 0,
+                child: Container(
+                  width: dot,
+                  height: dot,
+                  decoration: BoxDecoration(
+                    color: hairDot,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white70, width: 0.7),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: dot * 0.55,
+                child: Container(
+                  width: dot,
+                  height: dot,
+                  decoration: BoxDecoration(
+                    color: eyeDot,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white70, width: 0.7),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        break;
+      case SubtitleBadgeIconStyle.person:
+        iconWidget = Icon(Icons.person_rounded, size: iconSize, color: baseColor);
+        break;
+      case SubtitleBadgeIconStyle.sparkle:
+        iconWidget = Icon(
+          Icons.auto_awesome_rounded,
+          size: iconSize,
+          color: baseColor,
+        );
+        break;
+      case SubtitleBadgeIconStyle.mic:
+        iconWidget = Icon(
+          Icons.record_voice_over_rounded,
+          size: iconSize,
+          color: baseColor,
+        );
+        break;
+      case SubtitleBadgeIconStyle.avatarLetter:
+        iconWidget = hasName
+            ? Container(
+                width: iconSize * 1.25,
+                height: iconSize * 1.25,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: baseColor,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  cleanName.characters.first,
+                  style: TextStyle(
+                    fontSize: (iconSize * 0.72).clamp(7.0, 16.0),
+                    fontWeight: FontWeight.w800,
+                    color: Color(
+                      ReadabilityGuard.bestForegroundFor(baseColor.toARGB32()),
+                    ),
+                    height: 1.0,
+                  ),
+                ),
+              )
+            : Icon(
+                Icons.face_retouching_natural_rounded,
+                size: iconSize,
+                color: baseColor,
+              );
+        break;
+    }
+
+    return Opacity(
+      opacity: opacity,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: (hasName ? 8.0 : 6.0) * badgeScale,
+          vertical: (hasName ? 2.2 : 3.0) * badgeScale,
+        ),
+        decoration: BoxDecoration(
+          color: baseColor.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: baseColor.withValues(alpha: 0.65),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ?iconWidget,
+            if (iconWidget != null && hasName)
+              SizedBox(width: 4.5 * badgeScale),
+            if (hasName)
+              Text(
+                cleanName,
+                style: SubtitleFontHelper.resolve(
+                  effectiveFontFamily,
+                  baseStyle: TextStyle(
+                    fontSize: labelSize,
+                    fontWeight: FontWeight.w700,
+                    color: baseColor,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildRichLine({

@@ -27,16 +27,20 @@ class PlayerSettingsSheet extends StatelessWidget {
         final state = playerService.state;
 
         return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
           decoration: const BoxDecoration(
             color: Color(0xFF0F111A),
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             border: Border(top: BorderSide(color: Colors.white12, width: 0.5)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               // Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -233,7 +237,205 @@ class PlayerSettingsSheet extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
-              // 4. Kids Lock Button
+              // 4. Frame Step (-1 / +1)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.burst_mode_rounded,
+                      color: AppColors.primaryLight,
+                      size: 19,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'تخطي إطار بإطار (Frame Step):',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white24),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.skip_previous_rounded, size: 16),
+                      label: const Text('-1', style: TextStyle(fontSize: 12)),
+                      onPressed: playerService.stepFrameBackward,
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white24),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.skip_next_rounded, size: 16),
+                      label: const Text('+1', style: TextStyle(fontSize: 12)),
+                      onPressed: playerService.stepFrameForward,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 5. Picture & Color Controls
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(
+                              Icons.display_settings_rounded,
+                              color: AppColors.accent,
+                              size: 19,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'ضبط الصورة والألوان (Picture)',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (state.hasPictureAdjustments)
+                          TextButton(
+                            onPressed: playerService.resetVideoPictureControls,
+                            child: const Text(
+                              'إعادة ضبط',
+                              style: TextStyle(
+                                color: AppColors.accent,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    _pictureSlider(
+                      label: 'السطوع',
+                      value: state.videoBrightness,
+                      onChanged: playerService.setVideoBrightness,
+                    ),
+                    _pictureSlider(
+                      label: 'التباين',
+                      value: state.videoContrast,
+                      onChanged: playerService.setVideoContrast,
+                    ),
+                    _pictureSlider(
+                      label: 'التشبع',
+                      value: state.videoSaturation,
+                      onChanged: playerService.setVideoSaturation,
+                    ),
+                    _pictureSlider(
+                      label: 'غاما (Gamma)',
+                      value: state.videoGamma,
+                      onChanged: playerService.setVideoGamma,
+                    ),
+                    _pictureSlider(
+                      label: 'درجة اللون (Hue)',
+                      value: state.videoHue,
+                      onChanged: playerService.setVideoHue,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        'تنعيم التدرجات للأنمي (Anime Deband)',
+                        style: TextStyle(color: Colors.white, fontSize: 12.5),
+                      ),
+                      value: state.debandEnabled,
+                      onChanged: (_) => playerService.toggleDeband(),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 6. Embedded Chapters List
+              if (state.chapters.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.bookmarks_rounded,
+                            color: AppColors.primaryLight,
+                            size: 18,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'فصول الفيديو (Chapters)',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      for (int i = 0; i < state.chapters.length; i++)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Text(
+                            _formatDuration(state.chapters[i].start),
+                            style: const TextStyle(
+                              color: AppColors.accent,
+                              fontFamily: 'monospace',
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          title: Text(
+                            state.chapters[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          onTap: () => playerService.seekToChapter(i),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // 7. Kids Lock Button
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -260,10 +462,58 @@ class PlayerSettingsSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-            ],
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+
+  Widget _pictureSlider({
+    required String label,
+    required double value,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 96,
+          child: Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+          ),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderThemeData(
+              trackHeight: 2.5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              activeTrackColor: AppColors.accent,
+              inactiveTrackColor: Colors.white12,
+              thumbColor: Colors.white,
+            ),
+            child: Slider(
+              min: -100,
+              max: 100,
+              value: value.clamp(-100.0, 100.0),
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 34,
+          child: Text(
+            value.round().toString(),
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+      ],
     );
   }
 

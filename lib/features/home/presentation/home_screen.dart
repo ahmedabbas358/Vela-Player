@@ -134,7 +134,7 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
                   child: const Text(
-                    'v2026.2.0 • مجاني 100%',
+                    'v2026.3.0 • مجاني 100%',
                     style: TextStyle(
                       color: AppColors.success,
                       fontSize: 11,

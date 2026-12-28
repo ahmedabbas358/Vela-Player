@@ -10,12 +10,18 @@ import 'widgets/subtitle_style_editor.dart';
 /// Accepts an optional `onCaptureCurrentFrame` callback to extract REAL pigments from the live video!
 class SubtitleStudioSheet extends StatefulWidget {
   final Future<Uint8List?> Function()? onCaptureCurrentFrame;
+  final VoidCallback? onAnalyzeNow;
 
-  const SubtitleStudioSheet({super.key, this.onCaptureCurrentFrame});
+  const SubtitleStudioSheet({
+    super.key,
+    this.onCaptureCurrentFrame,
+    this.onAnalyzeNow,
+  });
 
   static Future<void> show(
     BuildContext context, {
     Future<Uint8List?> Function()? onCaptureCurrentFrame,
+    VoidCallback? onAnalyzeNow,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -23,6 +29,7 @@ class SubtitleStudioSheet extends StatefulWidget {
       backgroundColor: Colors.transparent,
       builder: (_) => SubtitleStudioSheet(
         onCaptureCurrentFrame: onCaptureCurrentFrame,
+        onAnalyzeNow: onAnalyzeNow,
       ),
     );
   }
@@ -97,6 +104,7 @@ class _SubtitleStudioSheetState extends State<SubtitleStudioSheet> {
                 ? const SubtitleStyleEditor()
                 : CharacterIdentityPanel(
                     onCaptureCurrentFrame: widget.onCaptureCurrentFrame,
+                    onAnalyzeNow: widget.onAnalyzeNow,
                   ),
           ),
         ],

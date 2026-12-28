@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:subtitle_core/subtitle_core.dart';
 import 'package:vela_player/core/ai/realtime_coloring_provider.dart';
+import 'package:vela_player/core/library/local_media_scanner.dart';
 import 'package:vela_player/core/preferences/app_preferences.dart';
 import 'package:vela_player/core/subtitles/subtitle_providers.dart';
 import 'package:vela_player/features/library/presentation/screens/mx_folders_screen.dart';
@@ -217,5 +219,222 @@ void main() {
     expect(fillColors.first, isNot(equals(Colors.white)));
     expect(rtState.livePrimaryArgb, isNot(equals(0xFFFFFFFF)));
     expect(fillColors.first.toARGB32(), isNot(equals(0xFFFFFFFF)));
+  });
+
+  testWidgets('SubtitleOverlay routes live embedded MKV subtitles with speaker extraction and rejects black frames', (tester) async {
+    final sp = await freshPrefs();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+    );
+    addTearDown(container.dispose);
+
+    // Pure-black BGRA frame must be rejected (returns null) so MediaCodec black reads trigger fallback
+    final blackBgra = Uint8List(240 * 135 * 4);
+    final blackRes = await container
+        .read(realtimeColoringProvider.notifier)
+        .processRawBgraFrame(bgraBytes: blackBgra, width: 240, height: 135);
+    expect(blackRes, isNull);
+    expect(container.read(realtimeColoringProvider).framesAnalyzed, equals(0));
+
+    // Activate live embedded subtitle mode with NO external subtitle file loaded
+    final changed = container
+        .read(subtitleWorkspaceProvider.notifier)
+        .updateEmbeddedLiveSubtitle('أحمد: مرحباً من ترجمة MKV المدمجة!', '');
+    expect(changed, isTrue);
+    final subState = container.read(subtitleWorkspaceProvider);
+    expect(subState.usingEmbeddedLiveTrack, isTrue);
+    expect(subState.activeCue?.speakerName, equals('أحمد'));
+    expect(subState.activeCue?.text, equals('مرحباً من ترجمة MKV المدمجة!'));
+
+    // Push a synthetic RGBA frame (Tier 1 GPU Surface path)
+    const w = 240;
+    const h = 135;
+    final rgba = Uint8List(w * h * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final i = (y * w + x) * 4;
+        int r = 14, g = 20, b = 34;
+        if (x >= 80 && x <= 160 && y >= 10 && y <= 82) {
+          if (y < 38) {
+            r = 56; g = 189; b = 248; // Cyan hair
+          } else {
+            r = 245; g = 203; b = 167; // Skin
+          }
+        }
+        rgba[i] = r;
+        rgba[i + 1] = g;
+        rgba[i + 2] = b;
+        rgba[i + 3] = 255;
+      }
+    }
+
+    final liveRes = await container
+        .read(realtimeColoringProvider.notifier)
+        .processRgbaFrame(
+          frame: RgbaFrame(rgbaBytes: rgba, width: w, height: h),
+          source: FrameCaptureSource.gpuSurface,
+        );
+    expect(liveRes, isNotNull);
+    expect(
+      container.read(realtimeColoringProvider).captureSource,
+      equals(FrameCaptureSource.gpuSurface),
+    );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SubtitleOverlay(enableDrag: false),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final textWidgets = tester
+        .widgetList<Text>(find.textContaining('مرحباً من ترجمة MKV المدمجة!'))
+        .toList();
+    expect(textWidgets.length, equals(2));
+
+    final fillColors = <Color>[];
+    void collectColors(InlineSpan? span) {
+      if (span is TextSpan) {
+        if (span.style?.color != null) fillColors.add(span.style!.color!);
+        if (span.children != null) {
+          for (final child in span.children!) {
+            collectColors(child);
+          }
+        }
+      }
+    }
+    for (final w in textWidgets) {
+      if (w.style?.color != null) fillColors.add(w.style!.color!);
+      collectColors(w.textSpan);
+    }
+    expect(fillColors, isNotEmpty);
+    expect(fillColors.first.toARGB32(), isNot(equals(0xFFFFFFFF)));
+  });
+
+  test('LocalMediaScannerNotifier supports universal audio and extended video extensions', () {
+    expect(
+      LocalMediaScannerNotifier.audioExtensions,
+      containsAll(['flac', 'mp3', 'opus', 'aac', 'wav']),
+    );
+    expect(
+      LocalMediaScannerNotifier.videoExtensions,
+      containsAll(['mkv', 'm2ts', 'vob', 'ogv', 'webm']),
+    );
+    expect(LocalMediaScannerNotifier.isAudioPath('/music/track.flac'), isTrue);
+    expect(LocalMediaScannerNotifier.isAudioPath('/movies/film.mkv'), isFalse);
+  });
+
+  testWidgets('SubtitleOverlay renders configurable badge icons, inlineStart placement, and hides badge cleanly', (tester) async {
+    final sp = await freshPrefs();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+    );
+    addTearDown(container.dispose);
+
+    final wsNotifier = container.read(subtitleWorkspaceProvider.notifier);
+    wsNotifier.updateEmbeddedLiveSubtitle('ليلى: تجربة أيقونة الشارة', '');
+
+    // 1. Sparkle icon style
+    wsNotifier.updateStyle(
+      container.read(subtitleWorkspaceProvider).style.copyWith(
+            showSpeakerBadge: true,
+            speakerBadgeIconStyle: SubtitleBadgeIconStyle.sparkle,
+            speakerBadgePlacement: SubtitleBadgePlacement.above,
+            speakerBadgeScale: 1.25,
+          ),
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: SubtitleOverlay(enableDrag: false)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.auto_awesome_rounded), findsOneWidget);
+    expect(find.text('ليلى'), findsOneWidget);
+
+    // 2. Person icon style + inlineStart placement
+    wsNotifier.updateStyle(
+      container.read(subtitleWorkspaceProvider).style.copyWith(
+            speakerBadgeIconStyle: SubtitleBadgeIconStyle.person,
+            speakerBadgePlacement: SubtitleBadgePlacement.inlineStart,
+          ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.person_rounded), findsOneWidget);
+    expect(find.text('ليلى'), findsOneWidget);
+
+    // 3. Hidden placement hides badge completely while keeping cue text
+    wsNotifier.updateStyle(
+      container.read(subtitleWorkspaceProvider).style.copyWith(
+            speakerBadgePlacement: SubtitleBadgePlacement.hidden,
+          ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.person_rounded), findsNothing);
+    expect(find.text('ليلى'), findsNothing);
+    expect(find.textContaining('تجربة أيقونة الشارة'), findsWidgets);
+  });
+
+  test('RealtimeColoringNotifier recomputes cached pigments immediately when paused and supports AI presets', () async {
+    final sp = await freshPrefs();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(realtimeColoringProvider.notifier);
+
+    // Synthetic character with vivid pink hair and bright cyan eyes
+    const w = 240;
+    const h = 135;
+    final rgba = Uint8List(w * h * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final i = (y * w + x) * 4;
+        int r = 12, g = 18, b = 30;
+        if (x >= 80 && x <= 160 && y >= 10 && y <= 88) {
+          if (y < 36) {
+            r = 236; g = 72; b = 153; // Vivid pink hair
+          } else if (y >= 46 && y <= 58 && ((x >= 96 && x <= 112) || (x >= 128 && x <= 144))) {
+            r = 6; g = 182; b = 212; // Vivid cyan eyes
+          } else {
+            r = 245; g = 203; b = 167; // Skin
+          }
+        }
+        rgba[i] = r;
+        rgba[i + 1] = g;
+        rgba[i + 2] = b;
+        rgba[i + 3] = 255;
+      }
+    }
+
+    notifier.applyPreset(RealtimeColoringConfig.animeExactHair);
+    final res = await notifier.processRgbaFrame(
+      frame: RgbaFrame(rgbaBytes: rgba, width: w, height: h),
+    );
+    expect(res, isNotNull);
+    final hairPrimary = container.read(realtimeColoringProvider).livePrimaryArgb;
+
+    // Switch to exactEye WITHOUT feeding a new frame (paused recompute!)
+    notifier.applyPreset(RealtimeColoringConfig.animeExactEye);
+    final afterState = container.read(realtimeColoringProvider);
+    expect(afterState.framesAnalyzed, equals(1));
+    expect(afterState.config.mode, equals(RealtimeColorMode.exactEye));
+    expect(afterState.livePrimaryArgb, isNot(equals(hairPrimary)));
+    expect(afterState.contrastRatio, greaterThanOrEqualTo(4.5));
+
+    // Verify remaining curated presets apply cleanly
+    notifier.applyPreset(RealtimeColoringConfig.fansubCinema);
+    expect(container.read(realtimeColoringProvider).config.mode, equals(RealtimeColorMode.fansubDual));
+    notifier.applyPreset(RealtimeColoringConfig.batterySaver);
+    expect(container.read(realtimeColoringProvider).config.sampleIntervalMs, equals(900));
   });
 }

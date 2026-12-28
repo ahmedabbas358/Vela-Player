@@ -91,8 +91,8 @@ class RealtimeSpeakerVisionAnalyzer {
     required Uint8List bgraBytes,
     required int srcWidth,
     required int srcHeight,
-    int targetWidth = 160,
-    int targetHeight = 90,
+    int targetWidth = 240,
+    int targetHeight = 135,
   }) {
     if (srcWidth <= 0 || srcHeight <= 0 || bgraBytes.length < srcWidth * srcHeight * 4) {
       return RgbaFrame(rgbaBytes: Uint8List(0), width: 0, height: 0);
@@ -123,6 +123,60 @@ class RealtimeSpeakerVisionAnalyzer {
     }
 
     return RgbaFrame(rgbaBytes: out, width: tw, height: th);
+  }
+
+  /// Downsamples an RGBA frame (e.g. from GPU RepaintBoundary) cleanly without swapping channels.
+  static RgbaFrame subsampleRgba({
+    required Uint8List rgbaBytes,
+    required int srcWidth,
+    required int srcHeight,
+    int targetWidth = 240,
+    int targetHeight = 135,
+  }) {
+    if (srcWidth <= 0 || srcHeight <= 0 || rgbaBytes.length < srcWidth * srcHeight * 4) {
+      return RgbaFrame(rgbaBytes: Uint8List(0), width: 0, height: 0);
+    }
+    final stride = rgbaBytes.length ~/ srcHeight;
+    if (stride < srcWidth * 4) {
+      return RgbaFrame(rgbaBytes: Uint8List(0), width: 0, height: 0);
+    }
+
+    final tw = math.min(targetWidth, srcWidth);
+    final th = math.min(targetHeight, srcHeight);
+    final out = Uint8List(tw * th * 4);
+
+    for (int ty = 0; ty < th; ty++) {
+      final sy = ((ty + 0.5) * srcHeight / th).floor().clamp(0, srcHeight - 1);
+      final srcRow = sy * stride;
+      final dstRow = ty * tw * 4;
+      for (int tx = 0; tx < tw; tx++) {
+        final sx = ((tx + 0.5) * srcWidth / tw).floor().clamp(0, srcWidth - 1);
+        final si = srcRow + sx * 4;
+        final di = dstRow + tx * 4;
+        out[di] = rgbaBytes[si];
+        out[di + 1] = rgbaBytes[si + 1];
+        out[di + 2] = rgbaBytes[si + 2];
+        out[di + 3] = 255;
+      }
+    }
+
+    return RgbaFrame(rgbaBytes: out, width: tw, height: th);
+  }
+
+  /// Fast sampled mean luminance (0..255) used to detect blank/black Surface frames.
+  static double computeMeanLuma(RgbaFrame frame) {
+    if (!frame.isValid) return 0.0;
+    final bytes = frame.rgbaBytes;
+    final totalPixels = frame.width * frame.height;
+    final step = math.max(1, totalPixels ~/ 512);
+    double sum = 0.0;
+    int count = 0;
+    for (int p = 0; p < totalPixels; p += step) {
+      final i = p * 4;
+      sum += 0.299 * bytes[i] + 0.587 * bytes[i + 1] + 0.114 * bytes[i + 2];
+      count++;
+    }
+    return count > 0 ? sum / count : 0.0;
   }
 
   /// Main entry point: analyzes an RGBA frame relative to optional previous frame state.
@@ -177,17 +231,23 @@ class RealtimeSpeakerVisionAnalyzer {
       isSceneCut = sceneDiff > sceneCutThreshold;
     }
 
-    // 3. Estimate background border Lab palette for foreground saliency & hair cleanup
+    // 3. Estimate background border Lab palette (left, right & top edges)
+    // so bright sky/walls above a character's head are excluded from hair pigments.
     final bgBorderPixels = <int>[
       ..._sampleRgbaRect(
         rgba, w, h,
         NormalizedRect(left: content.left, top: content.top, right: content.left + 0.09, bottom: searchBounds.bottom),
-        maxSamples: 140,
+        maxSamples: 120,
       ),
       ..._sampleRgbaRect(
         rgba, w, h,
         NormalizedRect(left: content.right - 0.09, top: content.top, right: content.right, bottom: searchBounds.bottom),
-        maxSamples: 140,
+        maxSamples: 120,
+      ),
+      ..._sampleRgbaRect(
+        rgba, w, h,
+        NormalizedRect(left: content.left + 0.08, top: content.top, right: content.right - 0.08, bottom: content.top + 0.07),
+        maxSamples: 120,
       ),
     ];
     final bgBorderLab = bgBorderPixels.isNotEmpty
@@ -263,7 +323,11 @@ class RealtimeSpeakerVisionAnalyzer {
       hairConfidence: pigments.hairConfidence,
       eyeConfidence: pigments.eyeConfidence,
       darkHairRatio: pigments.darkHairRatio,
-      activeSpeakerConfidence: active.totalScore.clamp(0.32, 0.98),
+      activeSpeakerConfidence: ranked.isNotEmpty
+          ? (active.fromSkinMask
+              ? (0.46 + active.totalScore * 0.52).clamp(0.46, 0.98)
+              : (0.40 + active.totalScore * 0.34).clamp(0.40, 0.74))
+          : 0.36,
       isSceneCut: isSceneCut,
       candidateCount: ranked.length,
       hasHeterochromia: pigments.secondaryEyeArgb != null,
@@ -595,12 +659,18 @@ class RealtimeSpeakerVisionAnalyzer {
         ? _medianLab(skinPixels)
         : const LabColor(68.0, 14.0, 20.0);
 
-    // 1. Hair Crown + Side-Locks ROI
+    // 1. Hair Crown + Forehead Bangs + Side-Locks ROI
     final crownBox = NormalizedRect(
       left: (faceBox.left - fw * 0.22).clamp(content.left, content.right),
       top: (faceBox.top - fh * 0.58).clamp(content.top, content.bottom),
       right: (faceBox.right + fw * 0.22).clamp(content.left, content.right),
       bottom: (faceBox.top + fh * 0.16).clamp(content.top, content.bottom),
+    );
+    final bangsBox = NormalizedRect(
+      left: (faceBox.left + fw * 0.08).clamp(content.left, content.right),
+      top: (faceBox.top - fh * 0.18).clamp(content.top, content.bottom),
+      right: (faceBox.right - fw * 0.08).clamp(content.left, content.right),
+      bottom: (faceBox.top + fh * 0.14).clamp(content.top, content.bottom),
     );
     final leftLockBox = NormalizedRect(
       left: (faceBox.left - fw * 0.28).clamp(content.left, content.right),
@@ -617,6 +687,7 @@ class RealtimeSpeakerVisionAnalyzer {
 
     final rawHairPixels = <int>[
       ..._sampleRgbaRect(rgba, w, h, crownBox, maxSamples: 320),
+      ..._sampleRgbaRect(rgba, w, h, bangsBox, maxSamples: 180),
       ..._sampleRgbaRect(rgba, w, h, leftLockBox, maxSamples: 140),
       ..._sampleRgbaRect(rgba, w, h, rightLockBox, maxSamples: 140),
     ];

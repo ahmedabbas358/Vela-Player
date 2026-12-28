@@ -8,6 +8,7 @@ import '../../../../core/library/local_media_scanner.dart';
 import '../../../../core/preferences/settings_provider.dart';
 import '../../../../main.dart';
 import '../../../player/presentation/widgets/realtime_ai_coloring_sheet.dart';
+import '../../../subtitles/presentation/subtitle_studio_sheet.dart';
 
 /// Authentic MX Player-style slide-out navigation drawer with branded header,
 /// theme variant switcher (Dark / Pure AMOLED / Light), decoder & VelaColorNet status,
@@ -150,6 +151,16 @@ class MxNavigationDrawer extends ConsumerWidget {
             ),
             _navTile(
               context,
+              icon: Icons.text_fields_rounded,
+              title: 'تخصيص حجم وأيقونة وخطوط الترجمة',
+              iconColor: AppColors.primaryLight,
+              onTap: () {
+                Navigator.pop(context);
+                SubtitleStudioSheet.show(context);
+              },
+            ),
+            _navTile(
+              context,
               icon: Icons.create_new_folder_outlined,
               title: 'إضافة مجلد للفحص',
               onTap: () async {
@@ -282,7 +293,7 @@ class MxNavigationDrawer extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Vela Player v2026.2.0 — مشغّل وسائط متكامل مستوحى من هندسة MX Player، مجاني 100% بدون إعلانات أو اشتراكات.',
+              'Vela Player v2026.3.0 — مشغّل وسائط متكامل مستوحى من هندسة MX Player، مجاني 100% بدون إعلانات أو اشتراكات.',
               style: TextStyle(fontSize: 12.5),
             ),
             const Divider(height: 18),

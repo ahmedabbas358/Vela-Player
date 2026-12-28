@@ -34,12 +34,26 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
     super.dispose();
   }
 
+  static const List<String> _streamSchemes = [
+    'http://',
+    'https://',
+    'rtsp://',
+    'rtmp://',
+    'udp://',
+    'mms://',
+    'ftp://',
+  ];
+
   void _streamUrl() {
     final url = _urlCtrl.text.trim();
-    if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+    final lower = url.toLowerCase();
+    final valid = url.isNotEmpty && _streamSchemes.any(lower.startsWith);
+    if (!valid) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('أدخل رابط بث صحيح يبدأ بـ https:// أو http://'),
+          content: Text(
+            'أدخل رابط بث صحيح (http/https/rtsp/rtmp/udp/mms/ftp)',
+          ),
           backgroundColor: AppColors.error,
         ),
       );
@@ -115,8 +129,9 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
               TextField(
                 controller: _urlCtrl,
                 decoration: InputDecoration(
-                  labelText: 'رابط الفيديو أو البث (MP4 / MKV / HLS .m3u8 / DASH .mpd)',
-                  hintText: 'https://example.com/movie.mp4',
+                  labelText:
+                      'رابط الفيديو أو البث (HLS/DASH/RTSP/RTMP/UDP/MMS/FTP)',
+                  hintText: 'https://example.com/movie.mkv  أو  rtsp://...',
                   prefixIcon: const Icon(Icons.link_rounded, color: AppColors.accent),
                   filled: true,
                   fillColor: AppColors.surfaceVariant,
@@ -178,7 +193,7 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
                   border: Border.all(color: AppColors.hairline),
                 ),
                 child: const Text(
-                  'ملاحظة هندسية: تشغيل روابط HTTP/HTTPS وHLS وDASH والتنزيل المباشر فعّال 100%. دعم SMB/WebDAV/SFTP الأصلي سيكون ضمن ملحق شبكات مستقل مستقبلاً.',
+                  'ملاحظة هندسية: البث المباشر يدعم HTTP/HTTPS وHLS وDASH وRTSP وRTMP وUDP وMMS وFTP عبر libmpv. التنزيل للجهاز مخصص لروابط HTTP/HTTPS المباشرة.',
                   style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
               ),

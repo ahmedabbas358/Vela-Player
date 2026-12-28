@@ -23,7 +23,7 @@ class VelaBackupService {
     final payload = {
       'app': 'Vela Player',
       'schemaVersion': schemaVersion,
-      'appVersion': '2026.2.0',
+      'appVersion': '2026.3.0',
       'createdAt': DateTime.now().toIso8601String(),
       'activeStyle': activeStyle.toJson(),
       'customPresets': customPresets.map((p) => p.toJson()).toList(),

@@ -45,6 +45,43 @@ class RealtimeColoringConfig {
     this.autoRememberCharacters = true,
   });
 
+  static const RealtimeColoringConfig animeExactHair = RealtimeColoringConfig(
+    enabled: true,
+    mode: RealtimeColorMode.exactHair,
+    colorFidelity: 0.94,
+    vibrancy: 0.78,
+    smoothingStrength: 0.28,
+    sampleIntervalMs: 250,
+  );
+
+  static const RealtimeColoringConfig animeExactEye = RealtimeColoringConfig(
+    enabled: true,
+    mode: RealtimeColorMode.exactEye,
+    colorFidelity: 0.94,
+    vibrancy: 0.80,
+    smoothingStrength: 0.28,
+    sampleIntervalMs: 250,
+  );
+
+  static const RealtimeColoringConfig fansubCinema = RealtimeColoringConfig(
+    enabled: true,
+    mode: RealtimeColorMode.fansubDual,
+    colorFidelity: 0.88,
+    vibrancy: 0.74,
+    coloredOutlineEnabled: true,
+    smoothingStrength: 0.35,
+    sampleIntervalMs: 450,
+  );
+
+  static const RealtimeColoringConfig batterySaver = RealtimeColoringConfig(
+    enabled: true,
+    mode: RealtimeColorMode.autoMl,
+    colorFidelity: 0.82,
+    vibrancy: 0.68,
+    smoothingStrength: 0.52,
+    sampleIntervalMs: 900,
+  );
+
   double get effectiveHairWeight =>
       mode == RealtimeColorMode.hairEyeBlend ? hairEyeBlend : mode.defaultHairWeight;
 

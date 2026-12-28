@@ -267,5 +267,90 @@ void main() {
       final d = LabColor.fromArgb(rA.primaryArgb).distanceTo(LabColor.fromArgb(rB.primaryArgb));
       expect(d, greaterThan(15.0));
     });
+
+    test('subsampleBgra defaults to 240x135, subsampleRgba preserves pixels, and computeMeanLuma detects black frames', () {
+      const srcW = 320;
+      const srcH = 180;
+      final bgra = Uint8List(srcW * srcH * 4);
+      final rgba = Uint8List(srcW * srcH * 4);
+      for (int i = 0; i < srcW * srcH * 4; i += 4) {
+        // B=200, G=120, R=40
+        bgra[i] = 200;
+        bgra[i + 1] = 120;
+        bgra[i + 2] = 40;
+        bgra[i + 3] = 255;
+
+        rgba[i] = 40;
+        rgba[i + 1] = 120;
+        rgba[i + 2] = 200;
+        rgba[i + 3] = 255;
+      }
+
+      final defaultBgra = RealtimeSpeakerVisionAnalyzer.subsampleBgra(
+        bgraBytes: bgra,
+        srcWidth: srcW,
+        srcHeight: srcH,
+      );
+      expect(defaultBgra.width, equals(240));
+      expect(defaultBgra.height, equals(135));
+      expect(defaultBgra.rgbaBytes[0], equals(40));
+      expect(defaultBgra.rgbaBytes[1], equals(120));
+      expect(defaultBgra.rgbaBytes[2], equals(200));
+
+      final compactRgba = RealtimeSpeakerVisionAnalyzer.subsampleRgba(
+        rgbaBytes: rgba,
+        srcWidth: srcW,
+        srcHeight: srcH,
+        targetWidth: 240,
+        targetHeight: 135,
+      );
+      expect(compactRgba.width, equals(240));
+      expect(compactRgba.height, equals(135));
+      expect(compactRgba.rgbaBytes[0], equals(40));
+      expect(compactRgba.rgbaBytes[1], equals(120));
+      expect(compactRgba.rgbaBytes[2], equals(200));
+      expect(RealtimeSpeakerVisionAnalyzer.computeMeanLuma(compactRgba), greaterThan(20.0));
+
+      final black = RgbaFrame(rgbaBytes: Uint8List(240 * 135 * 4), width: 240, height: 135);
+      expect(RealtimeSpeakerVisionAnalyzer.computeMeanLuma(black), lessThanOrEqualTo(2.5));
+    });
+
+    test('VelaColorNet maintains hue fidelity and WCAG AA contrast across all coloring modes', () {
+      final engine = RealtimeCharacterColorEngine();
+      final frame = buildTwoCharacterFrame(
+        mouthOpenOnRight: true,
+        rightHair: 0xFFEC4899, // vivid pink hair
+        rightEye: 0xFF06B6D4,  // vivid cyan eye
+      );
+
+      final modes = [
+        RealtimeColorMode.exactHair,
+        RealtimeColorMode.exactEye,
+        RealtimeColorMode.autoMl,
+        RealtimeColorMode.fansubDual,
+      ];
+
+      final results = <RealtimeColorMode, RealtimeColoringResult>{};
+      for (final mode in modes) {
+        engine.resetSession();
+        final res = engine.processRgbaFrame(
+          frame: frame,
+          config: RealtimeColoringConfig(
+            enabled: true,
+            mode: mode,
+            colorFidelity: 0.92,
+          ),
+        );
+        expect(res.contrastRatio, greaterThanOrEqualTo(4.5),
+            reason: 'Mode $mode must preserve WCAG AA contrast >= 4.5');
+        results[mode] = res;
+      }
+
+      // exactHair vs exactEye should stay clearly separated in Lab space
+      final hairLab = LabColor.fromArgb(results[RealtimeColorMode.exactHair]!.primaryArgb);
+      final eyeLab = LabColor.fromArgb(results[RealtimeColorMode.exactEye]!.primaryArgb);
+      expect(hairLab.distanceTo(eyeLab), greaterThan(25.0));
+    });
   });
 }
+

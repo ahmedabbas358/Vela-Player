@@ -1,10 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:player/player.dart';
+
+/// Supported audio channel routing / downmix modes mapped directly to libmpv `audio-channels`.
+enum AudioChannelMode {
+  auto('تلقائي', 'auto-safe'),
+  stereo('ستيريو 2.0', 'stereo'),
+  mono('أحادي Mono', 'mono'),
+  leftOnly('القناة اليسرى', 'fl'),
+  rightOnly('القناة اليمنى', 'fr');
+
+  final String labelAr;
+  final String mpvValue;
+  const AudioChannelMode(this.labelAr, this.mpvValue);
+}
+
+/// Embedded chapter marker loaded from libmpv `chapter-list`.
+class MediaChapter {
+  final String title;
+  final Duration start;
+
+  const MediaChapter({required this.title, required this.start});
+}
 
 /// Raw video frame returned by libmpv `screenshot(format: null)` (BGRA bytes).
 class RawVideoFrame {
@@ -38,10 +60,13 @@ class PlayerStateData {
   final bool isSpeedBoosted;
   final String? currentMediaTitle;
   final String? currentMediaPath;
+  final bool isAudioOnly;
   final List<AudioTrack> audioTracks;
   final AudioTrack? selectedAudioTrack;
   final List<SubtitleTrack> internalSubtitleTracks;
   final SubtitleTrack? selectedSubtitleTrack;
+  final bool isBitmapSubtitleActive;
+  final int subtitleDelayMs;
   final DecoderMode decoderMode;
   final VideoAspectMode aspectMode;
   final double zoomScale; // 0.5 .. 4.0 (MX Player pinch-to-zoom)
@@ -50,7 +75,18 @@ class PlayerStateData {
   final List<double> equalizerGains;
   final bool isNightMode;
   final bool softLimiterEnabled;
+  final bool voiceClarityEnabled;
+  final bool loudnessNormEnabled;
+  final bool audioPassthroughEnabled;
+  final AudioChannelMode audioChannelMode;
   final int audioDelayMs;
+  final double videoBrightness; // -100 .. 100
+  final double videoContrast; // -100 .. 100
+  final double videoSaturation; // -100 .. 100
+  final double videoGamma; // -100 .. 100
+  final double videoHue; // -100 .. 100
+  final bool debandEnabled;
+  final List<MediaChapter> chapters;
   final AbRepeatState abRepeat;
   final bool isKidsLocked;
 
@@ -73,10 +109,13 @@ class PlayerStateData {
     this.isSpeedBoosted = false,
     this.currentMediaTitle,
     this.currentMediaPath,
+    this.isAudioOnly = false,
     this.audioTracks = const [],
     this.selectedAudioTrack,
     this.internalSubtitleTracks = const [],
     this.selectedSubtitleTrack,
+    this.isBitmapSubtitleActive = false,
+    this.subtitleDelayMs = 0,
     this.decoderMode = DecoderMode.hw,
     this.aspectMode = VideoAspectMode.fit,
     this.zoomScale = 1.0,
@@ -85,16 +124,35 @@ class PlayerStateData {
     this.equalizerGains = const [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     this.isNightMode = false,
     this.softLimiterEnabled = true,
+    this.voiceClarityEnabled = false,
+    this.loudnessNormEnabled = false,
+    this.audioPassthroughEnabled = false,
+    this.audioChannelMode = AudioChannelMode.auto,
     this.audioDelayMs = 0,
+    this.videoBrightness = 0,
+    this.videoContrast = 0,
+    this.videoSaturation = 0,
+    this.videoGamma = 0,
+    this.videoHue = 0,
+    this.debandEnabled = false,
+    this.chapters = const [],
     this.abRepeat = const AbRepeatState(),
     this.isKidsLocked = false,
   });
 
   bool get isAudioBoosted => volume > 100.0;
 
+  bool get hasPictureAdjustments =>
+      videoBrightness != 0 ||
+      videoContrast != 0 ||
+      videoSaturation != 0 ||
+      videoGamma != 0 ||
+      videoHue != 0 ||
+      debandEnabled;
+
   String get resolutionLabel {
     if (videoWidth == null || videoHeight == null || videoWidth == 0) {
-      return '—';
+      return isAudioOnly ? 'صوت فقط' : '—';
     }
     return '${videoWidth}x$videoHeight';
   }
@@ -119,10 +177,13 @@ class PlayerStateData {
     bool? isSpeedBoosted,
     String? currentMediaTitle,
     String? currentMediaPath,
+    bool? isAudioOnly,
     List<AudioTrack>? audioTracks,
     AudioTrack? selectedAudioTrack,
     List<SubtitleTrack>? internalSubtitleTracks,
     SubtitleTrack? selectedSubtitleTrack,
+    bool? isBitmapSubtitleActive,
+    int? subtitleDelayMs,
     DecoderMode? decoderMode,
     VideoAspectMode? aspectMode,
     double? zoomScale,
@@ -131,7 +192,18 @@ class PlayerStateData {
     List<double>? equalizerGains,
     bool? isNightMode,
     bool? softLimiterEnabled,
+    bool? voiceClarityEnabled,
+    bool? loudnessNormEnabled,
+    bool? audioPassthroughEnabled,
+    AudioChannelMode? audioChannelMode,
     int? audioDelayMs,
+    double? videoBrightness,
+    double? videoContrast,
+    double? videoSaturation,
+    double? videoGamma,
+    double? videoHue,
+    bool? debandEnabled,
+    List<MediaChapter>? chapters,
     AbRepeatState? abRepeat,
     bool? isKidsLocked,
   }) {
@@ -154,12 +226,16 @@ class PlayerStateData {
       isSpeedBoosted: isSpeedBoosted ?? this.isSpeedBoosted,
       currentMediaTitle: currentMediaTitle ?? this.currentMediaTitle,
       currentMediaPath: currentMediaPath ?? this.currentMediaPath,
+      isAudioOnly: isAudioOnly ?? this.isAudioOnly,
       audioTracks: audioTracks ?? this.audioTracks,
       selectedAudioTrack: selectedAudioTrack ?? this.selectedAudioTrack,
       internalSubtitleTracks:
           internalSubtitleTracks ?? this.internalSubtitleTracks,
       selectedSubtitleTrack:
           selectedSubtitleTrack ?? this.selectedSubtitleTrack,
+      isBitmapSubtitleActive:
+          isBitmapSubtitleActive ?? this.isBitmapSubtitleActive,
+      subtitleDelayMs: subtitleDelayMs ?? this.subtitleDelayMs,
       decoderMode: decoderMode ?? this.decoderMode,
       aspectMode: aspectMode ?? this.aspectMode,
       zoomScale: zoomScale ?? this.zoomScale,
@@ -168,24 +244,70 @@ class PlayerStateData {
       equalizerGains: equalizerGains ?? this.equalizerGains,
       isNightMode: isNightMode ?? this.isNightMode,
       softLimiterEnabled: softLimiterEnabled ?? this.softLimiterEnabled,
+      voiceClarityEnabled: voiceClarityEnabled ?? this.voiceClarityEnabled,
+      loudnessNormEnabled: loudnessNormEnabled ?? this.loudnessNormEnabled,
+      audioPassthroughEnabled:
+          audioPassthroughEnabled ?? this.audioPassthroughEnabled,
+      audioChannelMode: audioChannelMode ?? this.audioChannelMode,
       audioDelayMs: audioDelayMs ?? this.audioDelayMs,
+      videoBrightness: videoBrightness ?? this.videoBrightness,
+      videoContrast: videoContrast ?? this.videoContrast,
+      videoSaturation: videoSaturation ?? this.videoSaturation,
+      videoGamma: videoGamma ?? this.videoGamma,
+      videoHue: videoHue ?? this.videoHue,
+      debandEnabled: debandEnabled ?? this.debandEnabled,
+      chapters: chapters ?? this.chapters,
       abRepeat: abRepeat ?? this.abRepeat,
       isKidsLocked: isKidsLocked ?? this.isKidsLocked,
     );
   }
 }
 
-/// Real production player controller wrapping `media_kit` (libmpv) with real mpv audio filters,
-/// real audio delay, real hwdec switching, real stream diagnostics, and clean error reporting.
+/// Real production player controller wrapping `media_kit` (libmpv) with:
+/// - Separate 60fps ValueNotifiers for position/buffer/embedded subtitles (zero full-tree jank)
+/// - Full embedded text vs bitmap (PGS/VobSub/DVB) subtitle routing
+/// - Pro Audio DSP: 200% boost, limiter, 10-band EQ, Night DRC, Voice Clarity, Loudness Norm,
+///   channel downmix, HDMI passthrough, external audio loading
+/// - Picture controls (Brightness/Contrast/Saturation/Gamma/Hue/Anime Deband), Frame Stepping, Chapters
 class PlayerService extends ChangeNotifier {
   late Player player;
   late VideoController controller;
+
+  /// High-frequency notifiers to prevent full-screen rebuilds on every playback tick.
+  final ValueNotifier<Duration> positionNotifier = ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration> bufferNotifier = ValueNotifier(Duration.zero);
+  final ValueNotifier<List<String>> embeddedSubtitleNotifier =
+      ValueNotifier(const ['', '']);
+
+  static const Set<String> audioFileExtensions = {
+    'mp3', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'wav', 'wma', 'aiff', 'aif',
+    'alac', 'ape', 'wv', 'tta', 'dsf', 'dff', 'ac3', 'eac3', 'dts', 'amr',
+    'awb', 'mid', 'midi', 'mka', 'ra', 'mp2',
+  };
+
+  static bool isAudioExtension(String path) {
+    final clean = path.split('?').first;
+    final dot = clean.lastIndexOf('.');
+    if (dot == -1 || dot == clean.length - 1) return false;
+    return audioFileExtensions.contains(clean.substring(dot + 1).toLowerCase());
+  }
+
+  static bool isBitmapSubtitleCodec(String? codec) {
+    if (codec == null) return false;
+    final c = codec.toLowerCase();
+    return c.contains('pgs') ||
+        c.contains('dvd_subtitle') ||
+        c.contains('vobsub') ||
+        c.contains('dvb_subtitle') ||
+        c.contains('xsub');
+  }
 
   PlayerStateData _state = const PlayerStateData();
   PlayerStateData get state => _state;
 
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   double _preBoostPlaybackRate = 1.0;
+  double _preMuteVolume = 100.0;
 
   PlayerService({DecoderMode initialDecoder = DecoderMode.hw}) {
     _state = _state.copyWith(decoderMode: initialDecoder);
@@ -196,7 +318,7 @@ class PlayerService extends ChangeNotifier {
     player = Player(
       configuration: const PlayerConfiguration(
         pitch: true,
-        bufferSize: 32 * 1024 * 1024,
+        bufferSize: 64 * 1024 * 1024,
       ),
     );
 
@@ -208,6 +330,18 @@ class PlayerService extends ChangeNotifier {
     );
 
     _initListeners();
+    unawaited(_configureEngineDefaults());
+  }
+
+  Future<void> _configureEngineDefaults() async {
+    await _setMpvProperty('cache', 'yes');
+    await _setMpvProperty('demuxer-max-bytes', '64MiB');
+    await _setMpvProperty('demuxer-max-back-bytes', '32MiB');
+    await _setMpvProperty('audio-pitch-correction', 'yes');
+    await _setMpvProperty('volume-max', '200');
+    // Keep internal text subtitles suppressed in libmpv's renderer so our
+    // VelaColorNet SubtitleOverlay draws them with zero double-subtitles.
+    await _setMpvProperty('sub-visibility', 'no');
   }
 
   void _initListeners() {
@@ -241,15 +375,16 @@ class PlayerService extends ChangeNotifier {
       }),
     );
 
+    // High-frequency position & buffer ticks go through ValueNotifiers (NO notifyListeners!)
     _subscriptions.add(
       player.stream.position.listen((pos) {
         _state = _state.copyWith(position: pos);
+        positionNotifier.value = pos;
         if (_state.abRepeat.isActive &&
             _state.abRepeat.isReady &&
             pos >= _state.abRepeat.pointB!) {
           player.seek(_state.abRepeat.pointA!);
         }
-        notifyListeners();
       }),
     );
 
@@ -257,19 +392,29 @@ class PlayerService extends ChangeNotifier {
       player.stream.duration.listen((dur) {
         _state = _state.copyWith(duration: dur);
         notifyListeners();
+        if (dur > Duration.zero && _state.chapters.isEmpty) {
+          unawaited(_loadChapters());
+        }
       }),
     );
 
     _subscriptions.add(
       player.stream.buffer.listen((buf) {
         _state = _state.copyWith(buffer: buf);
-        notifyListeners();
+        bufferNotifier.value = buf;
+      }),
+    );
+
+    _subscriptions.add(
+      player.stream.subtitle.listen((lines) {
+        embeddedSubtitleNotifier.value = List<String>.from(lines);
       }),
     );
 
     _subscriptions.add(
       player.stream.width.listen((w) {
-        _state = _state.copyWith(videoWidth: w);
+        final audioOnly = _resolveAudioOnly(w, _state.currentMediaPath);
+        _state = _state.copyWith(videoWidth: w, isAudioOnly: audioOnly);
         notifyListeners();
       }),
     );
@@ -309,35 +454,97 @@ class PlayerService extends ChangeNotifier {
 
     _subscriptions.add(
       player.stream.track.listen((track) {
+        final isBitmap = isBitmapSubtitleCodec(track.subtitle.codec) ||
+            (track.subtitle.id.toLowerCase().endsWith('.sup') ||
+                track.subtitle.id.toLowerCase().endsWith('.idx'));
+        final noVideo = track.video == VideoTrack.no();
+        final audioOnly = noVideo ||
+            _resolveAudioOnly(_state.videoWidth, _state.currentMediaPath);
+
         _state = _state.copyWith(
           selectedAudioTrack: track.audio,
           selectedSubtitleTrack: track.subtitle,
           audioCodec: track.audio.codec,
           videoCodec: track.video.codec,
+          isBitmapSubtitleActive: isBitmap,
+          isAudioOnly: audioOnly,
         );
+        // Only show libmpv's native subtitle surface for bitmap tracks (PGS/VobSub/DVB)
+        unawaited(_setMpvProperty('sub-visibility', isBitmap ? 'yes' : 'no'));
         notifyListeners();
       }),
     );
+  }
+
+  bool _resolveAudioOnly(int? width, String? path) {
+    if (path != null && isAudioExtension(path) && (width == null || width == 0)) {
+      return true;
+    }
+    return false;
   }
 
   Future<void> openFile(String path, {String? title, Duration? startAt}) async {
     _state = _state.copyWith(
       currentMediaPath: path,
       currentMediaTitle: title ?? path.split(RegExp(r'[/\\]')).last,
+      isAudioOnly: isAudioExtension(path),
       clearError: true,
       isCompleted: false,
+      chapters: const [],
+      isBitmapSubtitleActive: false,
     );
+    positionNotifier.value = startAt ?? Duration.zero;
+    embeddedSubtitleNotifier.value = const ['', ''];
     notifyListeners();
     try {
       await player.open(
         Media(path, start: startAt),
         play: true,
       );
+      await _configureEngineDefaults();
       await _applyAudioFilters();
+      await _applyAudioRouting();
+      await _applyPictureControls();
+      unawaited(_loadChapters());
     } catch (e) {
       _state = _state.copyWith(errorMessage: 'تعذّر فتح الوسائط: $e');
       notifyListeners();
     }
+  }
+
+  Future<void> _loadChapters() async {
+    try {
+      final platform = player.platform;
+      if (platform is! NativePlayer) return;
+      final raw = await platform.getProperty('chapter-list');
+      if (raw.trim().isEmpty || raw == '[]') return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final list = <MediaChapter>[];
+      for (int i = 0; i < decoded.length; i++) {
+        final item = decoded[i];
+        if (item is! Map) continue;
+        final timeSec = (item['time'] as num?)?.toDouble() ?? 0.0;
+        final title = (item['title'] as String?)?.trim();
+        list.add(
+          MediaChapter(
+            title: (title != null && title.isNotEmpty)
+                ? title
+                : 'فصل ${i + 1}',
+            start: Duration(milliseconds: (timeSec * 1000).round()),
+          ),
+        );
+      }
+      if (list.isNotEmpty) {
+        _state = _state.copyWith(chapters: list);
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> seekToChapter(int index) async {
+    if (index < 0 || index >= _state.chapters.length) return;
+    await seek(_state.chapters[index].start);
   }
 
   Future<void> play() async => player.play();
@@ -356,7 +563,15 @@ class PlayerService extends ChangeNotifier {
     await seek(_state.position + delta);
   }
 
-  double _preMuteVolume = 100.0;
+  /// Steps precisely one video frame forward (automatically pauses).
+  Future<void> stepFrameForward() async {
+    await _runMpvCommand(['frame-step']);
+  }
+
+  /// Steps precisely one video frame backward (automatically pauses).
+  Future<void> stepFrameBackward() async {
+    await _runMpvCommand(['frame-back-step']);
+  }
 
   /// Volume control supporting 0% to 200% Audio Boost via mpv soft preamp + limiter.
   Future<void> setVolume(double volume) async {
@@ -397,7 +612,7 @@ class PlayerService extends ChangeNotifier {
   }
 
   /// Captures a raw BGRA video frame from libmpv (zero JPEG encoding overhead)
-  /// for real-time speaking-character hair/eye ML analysis.
+  /// resiliently handling rotated dimensions and stride padding.
   Future<RawVideoFrame?> captureRawBgraFrame() async {
     try {
       final w = _state.videoWidth;
@@ -407,8 +622,26 @@ class PlayerService extends ChangeNotifier {
         format: null,
         includeLibassSubtitles: false,
       );
-      if (raw == null || raw.length < w * h * 4) return null;
-      return RawVideoFrame(bgraBytes: raw, width: w, height: h);
+      if (raw == null || raw.isEmpty) return null;
+      if (raw.length >= w * h * 4) {
+        return RawVideoFrame(bgraBytes: raw, width: w, height: h);
+      }
+      // Handle rare rotated buffer mismatch gracefully
+      if (raw.length >= h * w * 4) {
+        return RawVideoFrame(bgraBytes: raw, width: h, height: w);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> captureJpegFrame() async {
+    try {
+      return await player.screenshot(
+        format: 'image/jpeg',
+        includeLibassSubtitles: false,
+      );
     } catch (_) {
       return null;
     }
@@ -476,6 +709,8 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ─── Pro Audio Controls ───
+
   void setSoftLimiter(bool enabled) {
     _state = _state.copyWith(softLimiterEnabled: enabled);
     notifyListeners();
@@ -485,7 +720,7 @@ class PlayerService extends ChangeNotifier {
   void setEqualizerPreset(EqualizerPreset preset) {
     _state = _state.copyWith(
       equalizerPreset: preset,
-      equalizerGains: List.from(preset.bandGainsDb),
+      equalizerGains: List<double>.from(preset.bandGainsDb),
     );
     notifyListeners();
     _applyAudioFilters();
@@ -506,6 +741,35 @@ class PlayerService extends ChangeNotifier {
     _applyAudioFilters();
   }
 
+  void toggleVoiceClarity() {
+    _state = _state.copyWith(voiceClarityEnabled: !_state.voiceClarityEnabled);
+    notifyListeners();
+    _applyAudioFilters();
+  }
+
+  void toggleLoudnessNorm() {
+    _state = _state.copyWith(loudnessNormEnabled: !_state.loudnessNormEnabled);
+    notifyListeners();
+    _applyAudioFilters();
+  }
+
+  Future<void> toggleAudioPassthrough() async {
+    final next = !_state.audioPassthroughEnabled;
+    _state = _state.copyWith(audioPassthroughEnabled: next);
+    notifyListeners();
+    await _applyAudioRouting();
+  }
+
+  Future<void> setAudioChannelMode(AudioChannelMode mode) async {
+    _state = _state.copyWith(audioChannelMode: mode);
+    notifyListeners();
+    await _applyAudioRouting();
+  }
+
+  Future<void> addExternalAudioTrack(String path) async {
+    await _runMpvCommand(['audio-add', path, 'select']);
+  }
+
   /// Adjusts audio delay relative to video directly in mpv (`audio-delay` in seconds).
   Future<void> setAudioDelay(int delayMs) async {
     final clamped = delayMs.clamp(-5000, 5000);
@@ -513,6 +777,109 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     await _setMpvProperty('audio-delay', (clamped / 1000.0).toStringAsFixed(3));
   }
+
+  // ─── Subtitle Routing & Sync ───
+
+  Future<void> setSubtitleDelay(int delayMs) async {
+    final clamped = delayMs.clamp(-30000, 30000);
+    _state = _state.copyWith(subtitleDelayMs: clamped);
+    notifyListeners();
+    await _setMpvProperty('sub-delay', (clamped / 1000.0).toStringAsFixed(3));
+  }
+
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    final isBitmap = isBitmapSubtitleCodec(track.codec);
+    _state = _state.copyWith(
+      selectedSubtitleTrack: track,
+      isBitmapSubtitleActive: isBitmap,
+    );
+    notifyListeners();
+    await player.setSubtitleTrack(track);
+    await _setMpvProperty('sub-visibility', isBitmap ? 'yes' : 'no');
+  }
+
+  Future<void> loadExternalBitmapSubtitle(String path) async {
+    _state = _state.copyWith(isBitmapSubtitleActive: true);
+    notifyListeners();
+    await player.setSubtitleTrack(SubtitleTrack.uri(path));
+    await _setMpvProperty('sub-visibility', 'yes');
+  }
+
+  Future<void> disableInternalSubtitles() async {
+    _state = _state.copyWith(isBitmapSubtitleActive: false);
+    embeddedSubtitleNotifier.value = const ['', ''];
+    notifyListeners();
+    await player.setSubtitleTrack(SubtitleTrack.no());
+    await _setMpvProperty('sub-visibility', 'no');
+  }
+
+  // ─── Video Picture & Color Controls ───
+
+  Future<void> setVideoBrightness(double value) async {
+    final v = value.clamp(-100.0, 100.0);
+    _state = _state.copyWith(videoBrightness: v);
+    notifyListeners();
+    await _setMpvProperty('brightness', v.round().toString());
+  }
+
+  Future<void> setVideoContrast(double value) async {
+    final v = value.clamp(-100.0, 100.0);
+    _state = _state.copyWith(videoContrast: v);
+    notifyListeners();
+    await _setMpvProperty('contrast', v.round().toString());
+  }
+
+  Future<void> setVideoSaturation(double value) async {
+    final v = value.clamp(-100.0, 100.0);
+    _state = _state.copyWith(videoSaturation: v);
+    notifyListeners();
+    await _setMpvProperty('saturation', v.round().toString());
+  }
+
+  Future<void> setVideoGamma(double value) async {
+    final v = value.clamp(-100.0, 100.0);
+    _state = _state.copyWith(videoGamma: v);
+    notifyListeners();
+    await _setMpvProperty('gamma', v.round().toString());
+  }
+
+  Future<void> setVideoHue(double value) async {
+    final v = value.clamp(-100.0, 100.0);
+    _state = _state.copyWith(videoHue: v);
+    notifyListeners();
+    await _setMpvProperty('hue', v.round().toString());
+  }
+
+  Future<void> toggleDeband() async {
+    final next = !_state.debandEnabled;
+    _state = _state.copyWith(debandEnabled: next);
+    notifyListeners();
+    await _setMpvProperty('deband', next ? 'yes' : 'no');
+  }
+
+  Future<void> resetVideoPictureControls() async {
+    _state = _state.copyWith(
+      videoBrightness: 0,
+      videoContrast: 0,
+      videoSaturation: 0,
+      videoGamma: 0,
+      videoHue: 0,
+      debandEnabled: false,
+    );
+    notifyListeners();
+    await _applyPictureControls();
+  }
+
+  Future<void> _applyPictureControls() async {
+    await _setMpvProperty('brightness', _state.videoBrightness.round().toString());
+    await _setMpvProperty('contrast', _state.videoContrast.round().toString());
+    await _setMpvProperty('saturation', _state.videoSaturation.round().toString());
+    await _setMpvProperty('gamma', _state.videoGamma.round().toString());
+    await _setMpvProperty('hue', _state.videoHue.round().toString());
+    await _setMpvProperty('deband', _state.debandEnabled ? 'yes' : 'no');
+  }
+
+  // ─── A-B Repeat ───
 
   void setAbRepeatPointA() {
     _state = _state.copyWith(
@@ -539,8 +906,16 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _applyAudioRouting() async {
+    await _setMpvProperty('audio-channels', _state.audioChannelMode.mpvValue);
+    await _setMpvProperty(
+      'audio-spdif',
+      _state.audioPassthroughEnabled ? 'ac3,eac3,dts,dts-hd,truehd' : '',
+    );
+  }
+
   /// Compiles real mpv audio filter chain (`af`) for 200% boost preamp, soft limiter,
-  /// Night Mode dynamic range normalization, and 10-band parametric EQ.
+  /// Voice Clarity, EBU R128 Loudness Norm, Night Mode DRC, and 10-band parametric EQ.
   Future<void> _applyAudioFilters() async {
     final filters = <String>[];
 
@@ -553,12 +928,24 @@ class PlayerService extends ChangeNotifier {
       }
     }
 
-    // 2. Night Mode DRC (boost quiet dialogue, tame loud explosions)
+    // 2. Voice Clarity (speech band boost + rumble cut + light vocal compression)
+    if (_state.voiceClarityEnabled) {
+      filters.add(
+        'highpass=f=120,equalizer=f=2800:width_type=o:width=1.5:g=5,acompressor=threshold=-20dB:ratio=3:makeup=4',
+      );
+    }
+
+    // 3. EBU R128 Loudness Normalization
+    if (_state.loudnessNormEnabled) {
+      filters.add('loudnorm=I=-16:TP=-1.5:LRA=11');
+    }
+
+    // 4. Night Mode DRC (boost quiet dialogue, tame loud explosions)
     if (_state.isNightMode) {
       filters.add('dynaudnorm=f=150:g=15:p=0.9:m=10.0');
     }
 
-    // 3. 10-band EQ using mpv/FFmpeg equalizer filters (only non-zero bands)
+    // 5. 10-band EQ using mpv/FFmpeg equalizer filters (only non-zero bands)
     for (int i = 0; i < 10 && i < _state.equalizerGains.length; i++) {
       final g = _state.equalizerGains[i];
       if (g.abs() >= 0.25) {
@@ -583,12 +970,19 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
-  Future<void> setAudioTrack(AudioTrack track) async {
-    await player.setAudioTrack(track);
+  Future<void> _runMpvCommand(List<String> command) async {
+    try {
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        await platform.command(command);
+      }
+    } catch (e) {
+      debugPrint('mpv command "$command" skipped: $e');
+    }
   }
 
-  Future<void> setSubtitleTrack(SubtitleTrack track) async {
-    await player.setSubtitleTrack(track);
+  Future<void> setAudioTrack(AudioTrack track) async {
+    await player.setAudioTrack(track);
   }
 
   @override
@@ -596,6 +990,9 @@ class PlayerService extends ChangeNotifier {
     for (final sub in _subscriptions) {
       sub.cancel();
     }
+    positionNotifier.dispose();
+    bufferNotifier.dispose();
+    embeddedSubtitleNotifier.dispose();
     player.dispose();
     super.dispose();
   }

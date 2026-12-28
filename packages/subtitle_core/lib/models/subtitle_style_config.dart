@@ -25,6 +25,24 @@ enum SceneLightingMode {
   sunset,
 }
 
+/// Visual icon displayed inside the speaker / live AI subtitle badge.
+enum SubtitleBadgeIconStyle {
+  none,
+  colorDot,
+  hairEyeDual,
+  person,
+  sparkle,
+  mic,
+  avatarLetter,
+}
+
+/// Placement of the speaker / live AI subtitle badge relative to the cue text.
+enum SubtitleBadgePlacement {
+  above,
+  inlineStart,
+  hidden,
+}
+
 /// Complete, pure-Dart, JSON-serializable Subtitle Styling, Coloring, Fonts & Smart Adaptation config.
 class SubtitleStyleConfig {
   final String id;
@@ -83,6 +101,10 @@ class SubtitleStyleConfig {
   // Speaker & Keyword Coloring
   final bool enableSpeakerAutoColor;
   final bool showSpeakerBadge;
+  final SubtitleBadgeIconStyle speakerBadgeIconStyle;
+  final SubtitleBadgePlacement speakerBadgePlacement;
+  final double speakerBadgeScale; // 0.6..1.6
+  final double speakerBadgeOpacity; // 0.2..1.0
   final Map<String, int> speakerColors; // speakerName -> ARGB
   final bool dimSfxCues;
   final double sfxScale;
@@ -145,6 +167,10 @@ class SubtitleStyleConfig {
     this.dualSpacing = 6.0,
     this.enableSpeakerAutoColor = true,
     this.showSpeakerBadge = true,
+    this.speakerBadgeIconStyle = SubtitleBadgeIconStyle.hairEyeDual,
+    this.speakerBadgePlacement = SubtitleBadgePlacement.above,
+    this.speakerBadgeScale = 1.0,
+    this.speakerBadgeOpacity = 0.92,
     this.speakerColors = const {},
     this.dimSfxCues = true,
     this.sfxScale = 0.82,
@@ -209,6 +235,10 @@ class SubtitleStyleConfig {
     double? dualSpacing,
     bool? enableSpeakerAutoColor,
     bool? showSpeakerBadge,
+    SubtitleBadgeIconStyle? speakerBadgeIconStyle,
+    SubtitleBadgePlacement? speakerBadgePlacement,
+    double? speakerBadgeScale,
+    double? speakerBadgeOpacity,
     Map<String, int>? speakerColors,
     bool? dimSfxCues,
     double? sfxScale,
@@ -273,6 +303,14 @@ class SubtitleStyleConfig {
       enableSpeakerAutoColor:
           enableSpeakerAutoColor ?? this.enableSpeakerAutoColor,
       showSpeakerBadge: showSpeakerBadge ?? this.showSpeakerBadge,
+      speakerBadgeIconStyle:
+          speakerBadgeIconStyle ?? this.speakerBadgeIconStyle,
+      speakerBadgePlacement:
+          speakerBadgePlacement ?? this.speakerBadgePlacement,
+      speakerBadgeScale:
+          (speakerBadgeScale ?? this.speakerBadgeScale).clamp(0.6, 1.6),
+      speakerBadgeOpacity:
+          (speakerBadgeOpacity ?? this.speakerBadgeOpacity).clamp(0.2, 1.0),
       speakerColors: speakerColors ?? this.speakerColors,
       dimSfxCues: dimSfxCues ?? this.dimSfxCues,
       sfxScale: sfxScale ?? this.sfxScale,
@@ -339,6 +377,10 @@ class SubtitleStyleConfig {
         'dualSpacing': dualSpacing,
         'enableSpeakerAutoColor': enableSpeakerAutoColor,
         'showSpeakerBadge': showSpeakerBadge,
+        'speakerBadgeIconStyle': speakerBadgeIconStyle.name,
+        'speakerBadgePlacement': speakerBadgePlacement.name,
+        'speakerBadgeScale': speakerBadgeScale,
+        'speakerBadgeOpacity': speakerBadgeOpacity,
         'speakerColors': speakerColors,
         'dimSfxCues': dimSfxCues,
         'sfxScale': sfxScale,
@@ -430,6 +472,20 @@ class SubtitleStyleConfig {
       dualSpacing: (json['dualSpacing'] as num?)?.toDouble() ?? 6.0,
       enableSpeakerAutoColor: json['enableSpeakerAutoColor'] as bool? ?? true,
       showSpeakerBadge: json['showSpeakerBadge'] as bool? ?? true,
+      speakerBadgeIconStyle: SubtitleBadgeIconStyle.values.firstWhere(
+        (e) => e.name == json['speakerBadgeIconStyle'],
+        orElse: () => SubtitleBadgeIconStyle.hairEyeDual,
+      ),
+      speakerBadgePlacement: SubtitleBadgePlacement.values.firstWhere(
+        (e) => e.name == json['speakerBadgePlacement'],
+        orElse: () => SubtitleBadgePlacement.above,
+      ),
+      speakerBadgeScale:
+          ((json['speakerBadgeScale'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.6, 1.6),
+      speakerBadgeOpacity:
+          ((json['speakerBadgeOpacity'] as num?)?.toDouble() ?? 0.92)
+              .clamp(0.2, 1.0),
       speakerColors: speakerColors,
       dimSfxCues: json['dimSfxCues'] as bool? ?? true,
       sfxScale: (json['sfxScale'] as num?)?.toDouble() ?? 0.82,

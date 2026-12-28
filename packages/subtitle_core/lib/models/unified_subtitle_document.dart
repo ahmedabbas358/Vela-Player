@@ -7,6 +7,11 @@ enum SubtitleSourceFormat {
   ssa,
   vtt,
   ttml,
+  sbv,
+  sami,
+  lrc,
+  microDvd,
+  mpl2,
   pgs,
   embedded,
 }

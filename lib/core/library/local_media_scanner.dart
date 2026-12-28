@@ -16,6 +16,7 @@ class ScannedVideoEntry {
   final DateTime modifiedAt;
   final bool hasCompanionSubtitle;
   final String folderPath;
+  final bool isAudioOnly;
 
   const ScannedVideoEntry({
     required this.item,
@@ -23,6 +24,7 @@ class ScannedVideoEntry {
     required this.modifiedAt,
     required this.hasCompanionSubtitle,
     required this.folderPath,
+    this.isAudioOnly = false,
   });
 
   String get formattedSize => formatBytes(sizeBytes);
@@ -91,10 +93,28 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
   final Ref _ref;
 
   static const Set<String> videoExtensions = {
-    'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'ts', 'm4v', 'wmv', '3gp', 'mpg', 'mpeg', 'rmvb',
+    'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'ts', 'm2ts', 'mts', 'm4v',
+    'wmv', 'asf', '3gp', '3g2', 'mpg', 'mpeg', 'm2v', 'vob', 'ogv', 'rm',
+    'rmvb', 'divx', 'xvid', 'f4v', 'mxf', 'dv', 'mod', 'tod', 'dat', 'h264',
   };
 
-  static const Set<String> subtitleExtensions = {'srt', 'ass', 'ssa', 'vtt', 'sub'};
+  static const Set<String> audioExtensions = {
+    'mp3', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'wav', 'wma', 'aiff', 'aif',
+    'alac', 'ape', 'wv', 'tta', 'dsf', 'dff', 'ac3', 'eac3', 'dts', 'amr',
+    'awb', 'mid', 'midi', 'mka', 'ra', 'mp2',
+  };
+
+  static const Set<String> subtitleExtensions = {
+    'srt', 'ass', 'ssa', 'vtt', 'webvtt', 'sub', 'sbv', 'ttml', 'dfxp', 'xml',
+    'smi', 'sami', 'lrc', 'mpl',
+  };
+
+  static bool isAudioPath(String path) {
+    final clean = path.split('?').first;
+    final dot = clean.lastIndexOf('.');
+    if (dot == -1 || dot == clean.length - 1) return false;
+    return audioExtensions.contains(clean.substring(dot + 1).toLowerCase());
+  }
 
   LocalMediaScannerNotifier(this._ref) : super(const LocalMediaScanState()) {
     scan();
@@ -202,7 +222,8 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
           final ext = name.substring(dot + 1).toLowerCase();
           if (subtitleExtensions.contains(ext)) {
             subStems.add(name.substring(0, dot).toLowerCase());
-          } else if (videoExtensions.contains(ext)) {
+          } else if (videoExtensions.contains(ext) ||
+              audioExtensions.contains(ext)) {
             filesHere.add(e);
           }
         }
@@ -232,7 +253,11 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
       final fileName = path.split(Platform.pathSeparator).last;
       final dot = fileName.lastIndexOf('.');
       final stem = (dot > 0 ? fileName.substring(0, dot) : fileName).toLowerCase();
-      final ext = (dot > 0 ? fileName.substring(dot + 1) : 'VIDEO').toUpperCase();
+      final extLower = (dot > 0 ? fileName.substring(dot + 1) : '').toLowerCase();
+      final isAudio = audioExtensions.contains(extLower);
+      final ext = extLower.isNotEmpty
+          ? extLower.toUpperCase()
+          : (isAudio ? 'AUDIO' : 'VIDEO');
       final resumePos = prefs?.getResumePosition(path);
       final existing = libMap[path];
       final hasSub = subStems.contains(stem) ||
@@ -247,7 +272,7 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
                 durationMs: 0,
                 lastPositionMs: resumePos?.inMilliseconds ?? 0,
                 videoCodec: ext,
-                resolution: 'Local',
+                resolution: isAudio ? 'Audio' : 'Local',
                 addedAt: stat.modified,
               ))
           .copyWith(
@@ -263,6 +288,7 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
               modifiedAt: stat.modified,
               hasCompanionSubtitle: hasSub,
               folderPath: dir.path,
+              isAudioOnly: isAudio,
             ),
           );
     }
@@ -278,6 +304,7 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
             modifiedAt: m.lastWatchedAt ?? m.addedAt,
             hasCompanionSubtitle: m.filePathOrUrl.contains('BigBuckBunny'),
             folderPath: 'vela://library',
+            isAudioOnly: isAudioPath(m.filePathOrUrl),
           ),
         )
         .toList();
@@ -298,6 +325,9 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
         '/storage/emulated/0/DCIM/Camera',
         '/storage/emulated/0/Videos',
         '/storage/emulated/0/Anime',
+        '/storage/emulated/0/Music',
+        '/storage/emulated/0/Audiobooks',
+        '/storage/emulated/0/Podcasts',
         '/storage/emulated/0/Telegram/Telegram Video',
         '/storage/emulated/0/WhatsApp/Media/WhatsApp Video',
         ...custom,
@@ -309,6 +339,7 @@ class LocalMediaScannerNotifier extends StateNotifier<LocalMediaScanState> {
         '$home${Platform.pathSeparator}Videos',
         '$home${Platform.pathSeparator}Downloads',
         '$home${Platform.pathSeparator}Movies',
+        '$home${Platform.pathSeparator}Music',
       ],
       ...custom,
     ];

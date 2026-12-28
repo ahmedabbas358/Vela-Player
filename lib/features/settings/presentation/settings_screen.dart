@@ -14,6 +14,7 @@ import '../../../core/preferences/app_preferences.dart';
 import '../../../core/preferences/settings_provider.dart';
 import '../../../core/subtitles/subtitle_providers.dart';
 import '../../player/presentation/widgets/realtime_ai_coloring_sheet.dart';
+import '../../subtitles/presentation/subtitle_studio_sheet.dart';
 
 /// Authentic MX Player 6-Category Settings Screen (100% subscription-free):
 /// 1. القائمة والمجلدات (List & Folders)
@@ -231,7 +232,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Vela Player v2026.2.0 — مجاني 100%',
+                        'Vela Player v2026.3.0 — مجاني 100%',
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                       Text(
@@ -457,6 +458,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: const Text('اختيار الشعر/العين/الفانسب، الحيوية، سرعة الفحص'),
                 trailing: const Icon(Icons.chevron_left_rounded),
                 onTap: () => RealtimeAiColoringSheet.show(context),
+              ),
+              ListTile(
+                leading: const Icon(Icons.subtitles_rounded, color: AppColors.primaryLight),
+                title: const Text('تخصيص عرض الترجمة والحجم والأيقونة والخطوط'),
+                subtitle: const Text('حجم الخط (12..52px)، 7 أنماط لأيقونة الشارة، الموضع، الخلفية'),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: () => SubtitleStudioSheet.show(context),
               ),
               SwitchListTile(
                 title: const Text('تحميل ملف الترجمة المجاور للفيديو تلقائياً'),

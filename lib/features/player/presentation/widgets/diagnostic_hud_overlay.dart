@@ -24,7 +24,11 @@ class DiagnosticHudOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: playerService,
+      animation: Listenable.merge([
+        playerService,
+        playerService.positionNotifier,
+        playerService.bufferNotifier,
+      ]),
       builder: (context, _) {
         final s = playerService.state;
         final decoderText = switch (s.decoderMode) {

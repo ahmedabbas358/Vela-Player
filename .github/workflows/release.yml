@@ -9,11 +9,11 @@ on:
       version_name:
         description: 'Release version (e.g. 2026.2.0)'
         required: true
-        default: '2026.2.0'
+        default: '2026.3.0'
       release_notes:
         description: 'Changelog / Release notes'
         required: false
-        default: 'Vela Player v2026.2.0 — Zero-upload real-time speaking-character subtitle coloring powered by VelaColorNet (trained on 1,849 strictly colored classic fansub ASS/SSA styles from 6 repos / 14,040 pairs; 98.76% 5-fold CV WCAG AA, 95.05% held-out WCAG AA, 6.16° Hue Error, 97.26% strategy accuracy), active-speaker mouth-motion & hair/eye pigment extraction, complete live control panel, and full MX Player parity (folder browser, list/grid/sort/drawer, 6-category settings, Dark/AMOLED/Light themes, native Android brightness/PiP/storage controls, HW/HW+/SW decoder switcher, unified touch gestures with pinch zoom/pan & 200% boost, Kids Lock, subtitle gestures, playlist auto-next, PNG screenshot).'
+        default: 'Vela Player v2026.3.0 — Complete unified AI Media Player release: 3-tier resilient live frame capture (GPU RepaintBoundary -> mpv BGRA -> mpv JPEG + automatic HW->HW+ upgrade & black-frame rejection), live embedded MKV/MP4 subtitle routing directly into VelaColorNet with instant paused ML recompute & 4 quick AI presets, full subtitle display/icon/badge/size control center (7 badge icons, above/inline/hidden placement, size 12..52px, scale/opacity/padding), 14 subtitle formats (SRT/ASS/SSA/VTT/SUB/SBV/TTML/DFXP/SAMI/LRC/MPL2) with ISO-8859-6 & Windows-1256 Arabic decoding, 30 video + 26 audio formats, Pro Audio DSP (200% boost, 10-band EQ, Voice Clarity, R128 Loudness Norm, HDMI Passthrough, channel downmix, external audio loader), picture controls/chapters/frame-step/playlist queue, expanded desktop keyboard shortcuts, and 60fps decoupled ValueNotifier architecture.'
 
 permissions:
   contents: write
@@ -89,7 +89,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.3.0' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -318,7 +318,7 @@ jobs:
             - **Checksums**: `SHA256SUMS.txt`
 
             ### ✨ Highlights
-            ${{ github.event.inputs.release_notes || 'Zero-upload real-time speaking-character subtitle coloring powered by VelaColorNet (trained on 1,849 strictly colored classic fansub ASS/SSA styles from 6 repos / 14,040 pairs; 98.76% 5-fold CV WCAG AA, 95.05% held-out WCAG AA, 6.16° Hue Error, 97.26% strategy accuracy), active-speaker mouth-motion & hair/eye pigment extraction, complete live control panel, and full MX Player parity (folder browser, list/grid/sort/drawer, 6-category settings, Dark/AMOLED/Light themes, native Android brightness/PiP/storage controls, HW/HW+/SW decoder switcher, unified touch gestures with pinch zoom/pan & 200% boost, Kids Lock, subtitle gestures, playlist auto-next, PNG screenshot).' }}
+            ${{ github.event.inputs.release_notes || 'Vela Player v2026.3.0 — Complete unified AI Media Player release: 3-tier resilient live frame capture (GPU RepaintBoundary -> mpv BGRA -> mpv JPEG + automatic HW->HW+ upgrade & black-frame rejection), live embedded MKV/MP4 subtitle routing directly into VelaColorNet with instant paused ML recompute & 4 quick AI presets, full subtitle display/icon/badge/size control center (7 badge icons, above/inline/hidden placement, size 12..52px, scale/opacity/padding), 14 subtitle formats (SRT/ASS/SSA/VTT/SUB/SBV/TTML/DFXP/SAMI/LRC/MPL2) with ISO-8859-6 & Windows-1256 Arabic decoding, 30 video + 26 audio formats, Pro Audio DSP (200% boost, 10-band EQ, Voice Clarity, R128 Loudness Norm, HDMI Passthrough, channel downmix, external audio loader), picture controls/chapters/frame-step/playlist queue, expanded desktop keyboard shortcuts, and 60fps decoupled ValueNotifier architecture.' }}
           files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

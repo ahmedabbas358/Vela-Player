@@ -1,10 +1,12 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:player/player.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/player/player_service.dart';
 
-/// Modal bottom sheet for controlling 10-Band Equalizer, 200% Audio Boost, and Night Mode.
+/// Modal bottom sheet for controlling 10-Band Equalizer, 200% Audio Boost, DSP filters,
+/// channel downmix, HDMI passthrough, delay sync, and external audio tracks.
 class AudioEnhancementSheet extends StatefulWidget {
   final PlayerService playerService;
 
@@ -30,7 +32,7 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -47,7 +49,7 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
         final state = widget.playerService.state;
 
         return Container(
-          height: MediaQuery.of(context).size.height * 0.72,
+          height: MediaQuery.of(context).size.height * 0.78,
           decoration: const BoxDecoration(
             color: Color(0xFF0F111A),
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -59,7 +61,7 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
-                  vertical: 16,
+                  vertical: 14,
                 ),
                 decoration: const BoxDecoration(
                   border: Border(
@@ -89,15 +91,15 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
                             'استوديو الصوتيات المتقدم (Audio Studio)',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 16,
+                              fontSize: 15.5,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           Text(
-                            'تضخيم 200% • معادل 10 نطاقات • الوضع الليلي',
+                            'تضخيم 200% • معادل 10 نطاقات • نقاء الصوت • مسار خارجي',
                             style: TextStyle(
                               color: Colors.white54,
-                              fontSize: 12,
+                              fontSize: 11.5,
                             ),
                           ),
                         ],
@@ -118,14 +120,19 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
                 indicatorWeight: 3,
                 labelColor: AppColors.primaryLight,
                 unselectedLabelColor: Colors.white54,
+                labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 tabs: const [
                   Tab(
                     icon: Icon(Icons.equalizer, size: 18),
-                    text: 'المعادل الصوتي (EQ)',
+                    text: 'المعادل (EQ)',
                   ),
                   Tab(
                     icon: Icon(Icons.volume_up_rounded, size: 18),
-                    text: 'تضخيم ومؤثرات الصوت',
+                    text: 'تضخيم ومؤثرات',
+                  ),
+                  Tab(
+                    icon: Icon(Icons.audiotrack_rounded, size: 18),
+                    text: 'المسارات والصوت الخارجي',
                   ),
                 ],
               ),
@@ -138,8 +145,11 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
                     // Tab 1: 10-Band Graphic Equalizer
                     _buildEqualizerTab(state),
 
-                    // Tab 2: Audio Boost, Night Mode, Delay, Tracks
+                    // Tab 2: Audio Boost, DSP, Channels, Passthrough, Delay
                     _buildEnhancementsTab(state),
+
+                    // Tab 3: Internal Tracks & External Audio File Loader
+                    _buildTracksTab(state),
                   ],
                 ),
               ),
@@ -407,7 +417,129 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+
+        // Voice Clarity & Loudness Norm
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white10),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(
+                  Icons.record_voice_over_rounded,
+                  color: AppColors.accent,
+                ),
+                title: const Text(
+                  'توضيح الحوار والصوت البشري (Voice Clarity)',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13.5,
+                  ),
+                ),
+                subtitle: const Text(
+                  'رفع ترددات الكلام وخفض ضجيج الخلفية',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+                value: state.voiceClarityEnabled,
+                onChanged: (_) => widget.playerService.toggleVoiceClarity(),
+              ),
+              const Divider(height: 1, color: Colors.white10),
+              SwitchListTile(
+                secondary: const Icon(
+                  Icons.auto_graph_rounded,
+                  color: AppColors.primaryLight,
+                ),
+                title: const Text(
+                  'توحيد مستوى الصوت (Loudness Norm R128)',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13.5,
+                  ),
+                ),
+                subtitle: const Text(
+                  'ثبات مستوى الصوت بين المقاطع الهادئة والعالية',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+                value: state.loudnessNormEnabled,
+                onChanged: (_) => widget.playerService.toggleLoudnessNorm(),
+              ),
+              const Divider(height: 1, color: Colors.white10),
+              SwitchListTile(
+                secondary: const Icon(
+                  Icons.settings_input_hdmi_rounded,
+                  color: Colors.tealAccent,
+                ),
+                title: const Text(
+                  'تمرير الصوت الرقمي (HDMI Passthrough)',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13.5,
+                  ),
+                ),
+                subtitle: const Text(
+                  'AC3 / EAC3 / DTS / DTS-HD / TrueHD',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+                value: state.audioPassthroughEnabled,
+                onChanged: (_) =>
+                    widget.playerService.toggleAudioPassthrough(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Audio Channel Routing / Downmix
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'توجيه القنوات الصوتية (Channels):',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: AudioChannelMode.values.map((mode) {
+                  final selected = state.audioChannelMode == mode;
+                  return ChoiceChip(
+                    label: Text(mode.labelAr),
+                    selected: selected,
+                    selectedColor: AppColors.primary,
+                    backgroundColor: Colors.white10,
+                    labelStyle: TextStyle(
+                      color: selected ? Colors.white : Colors.white70,
+                      fontSize: 11.5,
+                    ),
+                    onSelected: (v) {
+                      if (v) widget.playerService.setAudioChannelMode(mode);
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
 
         // Audio Delay (Sync) Adjustment
         Container(
@@ -483,25 +615,73 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
             ],
           ),
         ),
-        const SizedBox(height: 16),
+      ],
+    );
+  }
 
-        // Audio Tracks Selection
-        if (state.audioTracks.isNotEmpty) ...[
-          const Text(
-            'المسارات الصوتية المتاحة:',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-            ),
+  Future<void> _pickExternalAudioTrack() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: PlayerService.audioFileExtensions.toList(),
+    );
+    if (files.isEmpty || files.first.path == null) return;
+    await widget.playerService.addExternalAudioTrack(files.first.path!);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('تم تحميل المسار الصوتي الخارجي: ${files.first.name}'),
+        ),
+      );
+    }
+  }
+
+  Widget _buildTracksTab(PlayerStateData state) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 12),
           ),
-          const SizedBox(height: 8),
+          icon: const Icon(Icons.library_music_rounded),
+          label: const Text('تحميل ملف صوتي خارجي (26 صيغة مدعومة)'),
+          onPressed: _pickExternalAudioTrack,
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'المسارات الصوتية المدمجة والخارجية:',
+          style: TextStyle(
+            color: Colors.white70,
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (state.audioTracks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                'لا توجد مسارات صوتية مكتشفة بعد.',
+                style: TextStyle(color: Colors.white54),
+              ),
+            ),
+          )
+        else
           ...state.audioTracks.map((track) {
             final isSelected = state.selectedAudioTrack == track;
+            final details = [
+              if (track.language != null && track.language!.isNotEmpty)
+                track.language!.toUpperCase(),
+              if (track.codec != null && track.codec!.isNotEmpty)
+                track.codec!.toUpperCase(),
+            ].join(' • ');
             return ListTile(
               dense: true,
               leading: Icon(
-                Icons.audiotrack,
+                Icons.audiotrack_rounded,
                 color: isSelected ? AppColors.primaryLight : Colors.white54,
               ),
               title: Text(
@@ -511,18 +691,21 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                 ),
               ),
+              subtitle: details.isNotEmpty
+                  ? Text(
+                      details,
+                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                    )
+                  : null,
               trailing: isSelected
                   ? const Icon(
                       Icons.check_circle,
                       color: AppColors.primaryLight,
                     )
                   : null,
-              onTap: () {
-                widget.playerService.setAudioTrack(track);
-              },
+              onTap: () => widget.playerService.setAudioTrack(track),
             );
           }),
-        ],
       ],
     );
   }

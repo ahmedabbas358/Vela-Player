@@ -310,40 +310,46 @@ class VelaColorNet {
       if (probs[i] > probs[bestStratIdx]) bestStratIdx = i;
     }
 
-    // Hue-preserving fidelity refinement when user locks exact hair or eye mode
-    if (enforceStrictExactSource) {
-      final srcArgb = input.modeHairWeight >= 0.5 ? input.hairArgb : input.eyeArgb;
-      final srcLab = LabColor.fromArgb(srcArgb);
-      final srcC = math.sqrt(srcLab.a * srcLab.a + srcLab.b * srcLab.b);
-      final srcH = math.atan2(srcLab.b, srcLab.a);
-      final bgLab = LabColor.fromArgb(input.sceneBgArgb);
+    // Hue-preserving fidelity refinement anchored to the chosen hair or eye pigment.
+    // Strict exact modes use full fidelity; auto/fansub modes blend gently (0.55x)
+    // so subtitles unmistakably honor the speaking character's true hair/eye hue
+    // while retaining the fansub-trained luminous fill and contrasting outline.
+    final useHairAnchor = enforceStrictExactSource
+        ? input.modeHairWeight >= 0.5
+        : (input.modeHairWeight >= 0.52 ||
+            bestStratIdx == VelaColorNetStrategy.hairPrimary.index ||
+            bestStratIdx == VelaColorNetStrategy.hairFillEyeOutline.index);
+    final srcArgb = useHairAnchor ? input.hairArgb : input.eyeArgb;
+    final srcLab = LabColor.fromArgb(srcArgb);
+    final srcC = math.sqrt(srcLab.a * srcLab.a + srcLab.b * srcLab.b);
+    final srcH = math.atan2(srcLab.b, srcLab.a);
+    final bgLab = LabColor.fromArgb(input.sceneBgArgb);
+    final baseFidelity = input.fidelity.clamp(0.0, 1.0);
+    final f = enforceStrictExactSource ? baseFidelity : (baseFidelity * 0.55);
 
-      if (srcC >= 8.0) {
-        final targetL = srcLab.l < 48.0 && bgLab.l < 42.0
-            ? (62.0 + input.vibrancy * 14.0)
-            : srcLab.l.clamp(22.0, 94.0);
-        final targetC = (srcC * (0.85 + 0.30 * input.vibrancy)).clamp(srcC * 0.78, 105.0);
-        final exactHueLab = LabColor(
-          targetL,
-          targetC * math.cos(srcH),
-          targetC * math.sin(srcH),
-        );
-        final f = input.fidelity.clamp(0.0, 1.0);
-        predPrimaryLab = LabColor(
-          predPrimaryLab.l + (exactHueLab.l - predPrimaryLab.l) * f,
-          predPrimaryLab.a + (exactHueLab.a - predPrimaryLab.a) * f,
-          predPrimaryLab.b + (exactHueLab.b - predPrimaryLab.b) * f,
-        );
-      } else {
-        // Neutral white/silver/black hair -> blend delicately toward crisp readable tone
-        final f = input.fidelity.clamp(0.0, 1.0);
-        final safeL = srcLab.l < 35.0 && bgLab.l < 35.0 ? 84.0 : srcLab.l.clamp(16.0, 95.0);
-        predPrimaryLab = LabColor(
-          predPrimaryLab.l + (safeL - predPrimaryLab.l) * f,
-          predPrimaryLab.a * (1.0 - f * 0.6),
-          predPrimaryLab.b * (1.0 - f * 0.6),
-        );
-      }
+    if (srcC >= 8.0) {
+      final targetL = srcLab.l < 48.0 && bgLab.l < 42.0
+          ? (62.0 + input.vibrancy * 14.0)
+          : srcLab.l.clamp(22.0, 94.0);
+      final targetC = (srcC * (0.85 + 0.30 * input.vibrancy)).clamp(srcC * 0.78, 105.0);
+      final exactHueLab = LabColor(
+        targetL,
+        targetC * math.cos(srcH),
+        targetC * math.sin(srcH),
+      );
+      predPrimaryLab = LabColor(
+        predPrimaryLab.l + (exactHueLab.l - predPrimaryLab.l) * f,
+        predPrimaryLab.a + (exactHueLab.a - predPrimaryLab.a) * f,
+        predPrimaryLab.b + (exactHueLab.b - predPrimaryLab.b) * f,
+      );
+    } else {
+      // Neutral white/silver/black hair -> blend delicately toward crisp readable tone
+      final safeL = srcLab.l < 35.0 && bgLab.l < 35.0 ? 84.0 : srcLab.l.clamp(16.0, 95.0);
+      predPrimaryLab = LabColor(
+        predPrimaryLab.l + (safeL - predPrimaryLab.l) * f,
+        predPrimaryLab.a * (1.0 - f * 0.6),
+        predPrimaryLab.b * (1.0 - f * 0.6),
+      );
     }
 
     var primaryArgb = predPrimaryLab.toArgb();
