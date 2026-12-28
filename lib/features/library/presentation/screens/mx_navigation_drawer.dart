@@ -22,7 +22,7 @@ class MxNavigationDrawer extends ConsumerWidget {
     final rt = ref.watch(realtimeColoringProvider);
 
     return Drawer(
-      backgroundColor: AppColors.surface,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       child: SafeArea(
         child: ListView(
           padding: EdgeInsets.zero,
@@ -293,7 +293,7 @@ class MxNavigationDrawer extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Vela Player v2026.3.0 — مشغّل وسائط متكامل مستوحى من هندسة MX Player، مجاني 100% بدون إعلانات أو اشتراكات.',
+              'Vela Player v2026.3.1 — مشغّل وسائط متكامل مستوحى من هندسة MX Player، مجاني 100% بدون إعلانات أو اشتراكات.',
               style: TextStyle(fontSize: 12.5),
             ),
             const Divider(height: 18),

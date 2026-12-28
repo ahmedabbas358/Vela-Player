@@ -163,6 +163,7 @@ class PlayerStateData {
     bool? isCompleted,
     String? errorMessage,
     bool clearError = false,
+    bool clearMediaMeta = false,
     Duration? position,
     Duration? duration,
     Duration? buffer,
@@ -215,11 +216,13 @@ class PlayerStateData {
       position: position ?? this.position,
       duration: duration ?? this.duration,
       buffer: buffer ?? this.buffer,
-      videoWidth: videoWidth ?? this.videoWidth,
-      videoHeight: videoHeight ?? this.videoHeight,
-      audioBitrate: audioBitrate ?? this.audioBitrate,
-      audioCodec: audioCodec ?? this.audioCodec,
-      videoCodec: videoCodec ?? this.videoCodec,
+      videoWidth: clearMediaMeta ? videoWidth : (videoWidth ?? this.videoWidth),
+      videoHeight:
+          clearMediaMeta ? videoHeight : (videoHeight ?? this.videoHeight),
+      audioBitrate:
+          clearMediaMeta ? audioBitrate : (audioBitrate ?? this.audioBitrate),
+      audioCodec: clearMediaMeta ? audioCodec : (audioCodec ?? this.audioCodec),
+      videoCodec: clearMediaMeta ? videoCodec : (videoCodec ?? this.videoCodec),
       volume: volume ?? this.volume,
       isMuted: isMuted ?? this.isMuted,
       playbackRate: playbackRate ?? this.playbackRate,
@@ -228,11 +231,14 @@ class PlayerStateData {
       currentMediaPath: currentMediaPath ?? this.currentMediaPath,
       isAudioOnly: isAudioOnly ?? this.isAudioOnly,
       audioTracks: audioTracks ?? this.audioTracks,
-      selectedAudioTrack: selectedAudioTrack ?? this.selectedAudioTrack,
+      selectedAudioTrack: clearMediaMeta
+          ? selectedAudioTrack
+          : (selectedAudioTrack ?? this.selectedAudioTrack),
       internalSubtitleTracks:
           internalSubtitleTracks ?? this.internalSubtitleTracks,
-      selectedSubtitleTrack:
-          selectedSubtitleTrack ?? this.selectedSubtitleTrack,
+      selectedSubtitleTrack: clearMediaMeta
+          ? selectedSubtitleTrack
+          : (selectedSubtitleTrack ?? this.selectedSubtitleTrack),
       isBitmapSubtitleActive:
           isBitmapSubtitleActive ?? this.isBitmapSubtitleActive,
       subtitleDelayMs: subtitleDelayMs ?? this.subtitleDelayMs,
@@ -342,6 +348,16 @@ class PlayerService extends ChangeNotifier {
     // Keep internal text subtitles suppressed in libmpv's renderer so our
     // VelaColorNet SubtitleOverlay draws them with zero double-subtitles.
     await _setMpvProperty('sub-visibility', 'no');
+    await _applyDecoderMode();
+  }
+
+  Future<void> _applyDecoderMode() async {
+    final hwdecValue = switch (_state.decoderMode) {
+      DecoderMode.hw => 'auto-safe',
+      DecoderMode.hwPlus => 'auto-copy',
+      DecoderMode.sw => 'no',
+    };
+    await _setMpvProperty('hwdec', hwdecValue);
   }
 
   void _initListeners() {
@@ -484,16 +500,25 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> openFile(String path, {String? title, Duration? startAt}) async {
+    final startPos = startAt ?? Duration.zero;
     _state = _state.copyWith(
       currentMediaPath: path,
       currentMediaTitle: title ?? path.split(RegExp(r'[/\\]')).last,
       isAudioOnly: isAudioExtension(path),
       clearError: true,
+      clearMediaMeta: true,
       isCompleted: false,
+      position: startPos,
+      duration: Duration.zero,
+      buffer: Duration.zero,
+      audioTracks: const [],
+      internalSubtitleTracks: const [],
       chapters: const [],
+      abRepeat: const AbRepeatState(),
       isBitmapSubtitleActive: false,
     );
-    positionNotifier.value = startAt ?? Duration.zero;
+    positionNotifier.value = startPos;
+    bufferNotifier.value = Duration.zero;
     embeddedSubtitleNotifier.value = const ['', ''];
     notifyListeners();
     try {
@@ -505,6 +530,21 @@ class PlayerService extends ChangeNotifier {
       await _applyAudioFilters();
       await _applyAudioRouting();
       await _applyPictureControls();
+      if (_state.audioDelayMs != 0) {
+        await _setMpvProperty(
+          'audio-delay',
+          (_state.audioDelayMs / 1000.0).toStringAsFixed(3),
+        );
+      }
+      if (_state.subtitleDelayMs != 0) {
+        await _setMpvProperty(
+          'sub-delay',
+          (_state.subtitleDelayMs / 1000.0).toStringAsFixed(3),
+        );
+      }
+      if (_state.playbackRate != 1.0) {
+        await player.setRate(_state.playbackRate);
+      }
       unawaited(_loadChapters());
     } catch (e) {
       _state = _state.copyWith(errorMessage: 'تعذّر فتح الوسائط: $e');
@@ -686,13 +726,7 @@ class PlayerService extends ChangeNotifier {
     if (_state.decoderMode == mode) return;
     _state = _state.copyWith(decoderMode: mode);
     notifyListeners();
-
-    final hwdecValue = switch (mode) {
-      DecoderMode.hw => 'auto-safe',
-      DecoderMode.hwPlus => 'auto-copy',
-      DecoderMode.sw => 'no',
-    };
-    await _setMpvProperty('hwdec', hwdecValue);
+    await _applyDecoderMode();
   }
 
   void setAspectMode(VideoAspectMode mode) {
@@ -788,7 +822,10 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> setSubtitleTrack(SubtitleTrack track) async {
-    final isBitmap = isBitmapSubtitleCodec(track.codec);
+    final lowerId = track.id.toLowerCase();
+    final isBitmap = isBitmapSubtitleCodec(track.codec) ||
+        lowerId.endsWith('.sup') ||
+        lowerId.endsWith('.idx');
     _state = _state.copyWith(
       selectedSubtitleTrack: track,
       isBitmapSubtitleActive: isBitmap,
@@ -796,6 +833,12 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     await player.setSubtitleTrack(track);
     await _setMpvProperty('sub-visibility', isBitmap ? 'yes' : 'no');
+  }
+
+  /// Syncs libmpv native subtitle visibility when a bitmap (PGS/VobSub/DVB) track is active.
+  Future<void> setBitmapSubtitleVisibility(bool visible) async {
+    if (!_state.isBitmapSubtitleActive) return;
+    await _setMpvProperty('sub-visibility', visible ? 'yes' : 'no');
   }
 
   Future<void> loadExternalBitmapSubtitle(String path) async {
@@ -956,7 +999,10 @@ class PlayerService extends ChangeNotifier {
       }
     }
 
-    await _setMpvProperty('af', filters.join(','));
+    await _setMpvProperty(
+      'af',
+      filters.isEmpty ? '' : 'lavfi=[${filters.join(',')}]',
+    );
   }
 
   Future<void> _setMpvProperty(String name, String value) async {

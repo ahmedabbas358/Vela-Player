@@ -321,7 +321,10 @@ class RealtimeCharacterColorEngine {
         final label = (cueSpeakerName != null && cueSpeakerName.trim().isNotEmpty)
             ? cueSpeakerName.trim()
             : 'الشخصية $nextIdx';
-        final id = 'auto_spk_$nextIdx';
+        final scope = (mediaKey != null && mediaKey.trim().isNotEmpty)
+            ? '${mediaKey.trim().toLowerCase().hashCode.abs().toRadixString(36)}_'
+            : '';
+        final id = 'auto_spk_$scope$nextIdx';
         match = _SessionSpeakerCluster(
           id: id,
           name: label,

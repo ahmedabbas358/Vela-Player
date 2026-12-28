@@ -102,6 +102,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
   String? _lastCueIdAnalyzed;
   int _lastSampleIntervalMs = 450;
   int _lastEmbeddedDelaySyncedMs = 0;
+  bool _restoredSessionPrefs = false;
 
   // Auto-next episode countdown
   Timer? _autoNextTimer;
@@ -162,10 +163,15 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
     _subOffsetSub = ref.listenManual<SubtitleWorkspaceState>(
       subtitleWorkspaceProvider,
       (prev, next) {
-        if (next.usingEmbeddedLiveTrack &&
+        if ((next.usingEmbeddedLiveTrack ||
+                _playerService.state.isBitmapSubtitleActive) &&
             next.offset.inMilliseconds != _lastEmbeddedDelaySyncedMs) {
           _lastEmbeddedDelaySyncedMs = next.offset.inMilliseconds;
           unawaited(_playerService.setSubtitleDelay(next.offset.inMilliseconds));
+        }
+        if (prev?.isVisible != next.isVisible &&
+            _playerService.state.isBitmapSubtitleActive) {
+          unawaited(_playerService.setBitmapSubtitleVisibility(next.isVisible));
         }
       },
     );
@@ -174,6 +180,14 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
     NativeSystemControls.setKeepScreenOn(true);
     _initBrightness();
     _initPlayer();
+  }
+
+  Future<void> _setPlaybackRateAndPersist(double rate) async {
+    final clamped = rate.clamp(0.25, 4.0);
+    await _playerService.setPlaybackRate(clamped);
+    try {
+      await ref.read(appPreferencesProvider).setLastPlaybackRate(clamped);
+    } catch (_) {}
   }
 
   Future<void> _initBrightness() async {
@@ -217,9 +231,16 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
       if (settings.autoResume) {
         resumeAt = prefs.getResumePosition(_currentPath);
       }
-      final savedRate = prefs.lastPlaybackRate;
-      if (savedRate != 1.0) {
-        await _playerService.setPlaybackRate(savedRate);
+      if (!_restoredSessionPrefs) {
+        _restoredSessionPrefs = true;
+        final savedRate = prefs.lastPlaybackRate;
+        if (savedRate != 1.0) {
+          await _playerService.setPlaybackRate(savedRate);
+        }
+        final savedVol = prefs.lastVolume;
+        if (savedVol != 100.0) {
+          await _playerService.setVolume(savedVol);
+        }
       }
     } catch (_) {}
 
@@ -399,17 +420,20 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
 
   void _persistPlaybackProgress() {
     final s = _playerService.state;
-    if (s.position.inSeconds <= 0) return;
     try {
-      ref
-          .read(appPreferencesProvider)
-          .setResumePosition(_currentPath, s.position);
+      final prefs = ref.read(appPreferencesProvider);
+      if (s.position.inSeconds > 0) {
+        prefs.setResumePosition(_currentPath, s.position);
+      }
+      prefs.setLastVolume(s.volume);
     } catch (_) {}
-    ref.read(libraryProvider.notifier).updateProgress(
-          _currentPath,
-          s.position.inMilliseconds,
-          s.duration.inMilliseconds,
-        );
+    if (s.position.inSeconds > 0) {
+      ref.read(libraryProvider.notifier).updateProgress(
+            _currentPath,
+            s.position.inMilliseconds,
+            s.duration.inMilliseconds,
+          );
+    }
   }
 
   void _onPositionTick() {
@@ -443,6 +467,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
   void _onPlayerStateChanged() {
     if (!mounted) return;
     final s = _playerService.state;
+    if (s.isKidsLocked && _lockMode == _LockMode.unlocked) {
+      _lockMode = _LockMode.kids;
+      _showControls = false;
+    }
     if (s.isCompleted) {
       if (_loopEnabled) {
         _playerService.seek(Duration.zero);
@@ -601,6 +629,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
 
   Future<void> _loadSubtitleFile(String path, {bool silent = false}) async {
     if (SubtitleFileIo.isBitmapSubtitleExtension(path)) {
+      ref.read(subtitleWorkspaceProvider.notifier).clearActiveTrack();
       await _playerService.loadExternalBitmapSubtitle(path);
       if (!mounted || silent) return;
       final name = path.split(RegExp(r'[/\\]')).last;
@@ -753,9 +782,11 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
         maxChildSize: 0.94,
         minChildSize: 0.45,
         expand: false,
-        builder: (_, sc) => Consumer(
-          builder: (_, ref, _) {
-            final s = _playerService.state;
+        builder: (_, sc) => ListenableBuilder(
+          listenable: _playerService,
+          builder: (_, _) => Consumer(
+            builder: (_, ref, _) {
+              final s = _playerService.state;
             final ws = ref.watch(subtitleWorkspaceProvider);
             final wsNotifier = ref.read(subtitleWorkspaceProvider.notifier);
             final rt = ref.watch(realtimeColoringProvider);
@@ -1184,41 +1215,67 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   for (final t in s.internalSubtitleTracks)
-                    ListTile(
-                      dense: true,
-                      leading: Icon(
-                        PlayerService.isBitmapSubtitleCodec(t.codec)
-                            ? Icons.image_outlined
-                            : Icons.closed_caption,
-                        color: s.selectedSubtitleTrack == t
-                            ? AppColors.accent
-                            : AppColors.textMuted,
-                      ),
-                      title: Text(t.title ?? t.language ?? t.id),
-                      subtitle: t.codec != null
-                          ? Text(
-                              PlayerService.isBitmapSubtitleCodec(t.codec)
-                                  ? '${t.codec} (صورية)'
-                                  : '${t.codec} • نصية ذكية',
-                              style: const TextStyle(fontSize: 10.5),
-                            )
-                          : null,
-                      trailing: s.selectedSubtitleTrack == t
-                          ? const Icon(Icons.check, color: AppColors.accent)
-                          : null,
-                      onTap: () {
-                        final label = t.title ?? t.language ?? t.id;
-                        if (!PlayerService.isBitmapSubtitleCodec(t.codec)) {
-                          wsNotifier.activateEmbeddedSubtitleMode(trackLabel: label);
-                        }
-                        _playerService.setSubtitleTrack(t);
-                        Navigator.pop(ctx);
+                    Builder(
+                      builder: (_) {
+                        final isNo = t.id == 'no';
+                        final isAuto = t.id == 'auto';
+                        final lowerId = t.id.toLowerCase();
+                        final isBitmap =
+                            PlayerService.isBitmapSubtitleCodec(t.codec) ||
+                                lowerId.endsWith('.sup') ||
+                                lowerId.endsWith('.idx');
+                        final label = isNo
+                            ? 'بدون ترجمة (إيقاف)'
+                            : (isAuto
+                                ? 'تلقائي (Auto)'
+                                : (t.title ?? t.language ?? t.id));
+                        return ListTile(
+                          dense: true,
+                          leading: Icon(
+                            isNo
+                                ? Icons.subtitles_off_outlined
+                                : (isBitmap
+                                    ? Icons.image_outlined
+                                    : Icons.closed_caption),
+                            color: s.selectedSubtitleTrack == t
+                                ? AppColors.accent
+                                : AppColors.textMuted,
+                          ),
+                          title: Text(label),
+                          subtitle: !isNo && !isAuto && t.codec != null
+                              ? Text(
+                                  isBitmap
+                                      ? '${t.codec} (صورية)'
+                                      : '${t.codec} • نصية ذكية',
+                                  style: const TextStyle(fontSize: 10.5),
+                                )
+                              : null,
+                          trailing: s.selectedSubtitleTrack == t
+                              ? const Icon(Icons.check, color: AppColors.accent)
+                              : null,
+                          onTap: () {
+                            if (isNo) {
+                              wsNotifier.clearActiveTrack();
+                              _playerService.disableInternalSubtitles();
+                            } else if (isBitmap) {
+                              wsNotifier.clearActiveTrack();
+                              _playerService.setSubtitleTrack(t);
+                            } else {
+                              wsNotifier.activateEmbeddedSubtitleMode(
+                                trackLabel: label,
+                              );
+                              _playerService.setSubtitleTrack(t);
+                            }
+                            Navigator.pop(ctx);
+                          },
+                        );
                       },
                     ),
                 ],
               ],
             );
           },
+          ),
         ),
       ),
     );
@@ -1244,9 +1301,16 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
               _propLine('صوت كودك', p.audioCodec ?? '—'),
               _propLine('مفكّك التشفير', p.decoderMode.labelAr),
               _propLine('نسبة العرض', p.aspectMode.labelAr),
-              _propLine('الترجمة النشطة', ws.fileName ?? 'لا توجد'),
+              _propLine(
+                'الترجمة النشطة',
+                ws.fileName ??
+                    (ws.usingEmbeddedLiveTrack
+                        ? (ws.embeddedTrackLabel ?? 'ترجمة مدمجة')
+                        : 'لا توجد'),
+              ),
               const Divider(height: 16),
               _propLine('نموذج الذكاء', 'VelaColorNet v${rt.modelVersion}'),
+              _propLine('مصدر الالتقاط AI', rt.captureSource.labelAr),
               _propLine('الإطارات المحللة', '${rt.framesAnalyzed} إطار'),
               _propLine('متوسط الكمون', '${rt.lastLatencyMs.toStringAsFixed(1)} ms'),
               _propLine('نسبة التباين', '${rt.contrastRatio.toStringAsFixed(1)}:1'),
@@ -1295,174 +1359,182 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'أدوات MX Player المتقدمة',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                // Speed slider
-                Row(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => ListenableBuilder(
+          listenable: _playerService,
+          builder: (ctx, _) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.speed_rounded, color: AppColors.accent, size: 20),
-                    const SizedBox(width: 8),
-                    Text('السرعة: ${_playerService.state.playbackRate.toStringAsFixed(2)}x'),
-                    Expanded(
-                      child: Slider(
-                        min: 0.25,
-                        max: 4.0,
-                        divisions: 15,
-                        value: _playerService.state.playbackRate.clamp(0.25, 4.0),
-                        onChanged: (v) {
-                          _playerService.setPlaybackRate(v);
-                          setState(() {});
+                    const Text(
+                      'أدوات MX Player المتقدمة',
+                      style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    // Speed slider
+                    Row(
+                      children: [
+                        const Icon(Icons.speed_rounded, color: AppColors.accent, size: 20),
+                        const SizedBox(width: 8),
+                        Text('السرعة: ${_playerService.state.playbackRate.toStringAsFixed(2)}x'),
+                        Expanded(
+                          child: Slider(
+                            min: 0.25,
+                            max: 4.0,
+                            divisions: 15,
+                            value: _playerService.state.playbackRate.clamp(0.25, 4.0),
+                            onChanged: (v) {
+                              _setPlaybackRateAndPersist(v);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.picture_in_picture_alt_rounded, color: AppColors.accent),
+                      title: const Text('نافذة داخل نافذة (PiP)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _enterPiP();
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.headphones_rounded, color: AppColors.accent),
+                      title: const Text('التشغيل في الخلفية (Background Play)'),
+                      value: _backgroundPlayEnabled,
+                      onChanged: (v) {
+                        setState(() => _backgroundPlayEnabled = v);
+                        setSheetState(() {});
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.loop_rounded, color: AppColors.accent),
+                      title: const Text('تكرار الفيديو تلقائياً (Loop)'),
+                      value: _loopEnabled,
+                      onChanged: (v) {
+                        setState(() => _loopEnabled = v);
+                        setSheetState(() {});
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.camera_alt_outlined, color: AppColors.accentNeon),
+                      title: const Text('حفظ لقطة شاشة (PNG)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _saveUserScreenshot();
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.child_care_rounded, color: AppColors.amberHighlight),
+                      title: const Text('تفعيل قفل الأطفال (Kids Lock)'),
+                      subtitle: const Text('الفتح بالنقر على الزوايا الأربع بالترتيب'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _setLockMode(_LockMode.kids);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.bedtime_outlined, color: AppColors.amberHighlight),
+                      title: Text(
+                        _sleepDeadline == null
+                            ? 'مؤقّت النوم'
+                            : 'مؤقّت النوم (${_sleepDeadline!.difference(DateTime.now()).inMinutes + 1} د)',
+                      ),
+                      trailing: Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final m in [0, 15, 30, 60])
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(m == 0 ? 'إيقاف' : '${m}m'),
+                              onPressed: () {
+                                _setSleepTimer(m);
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.info_outline_rounded, color: AppColors.primaryLight),
+                      title: const Text('خصائص الملف والذكاء (Properties)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showMediaPropertiesDialog();
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.tune_rounded, color: AppColors.primaryLight),
+                      title: const Text('الصورة والألوان / A-B Repeat / الأبعاد / فك التشفير'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        PlayerSettingsSheet.show(
+                          context,
+                          _playerService,
+                          onEnableKidsLock: () => _setLockMode(_LockMode.kids),
+                        );
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.skip_previous_outlined, size: 18),
+                              label: const Text('إطار سابق'),
+                              onPressed: () {
+                                _playerService.stepFrameBackward();
+                                _flashCenterToast('إطار سابق (-1)');
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.skip_next_outlined, size: 18),
+                              label: const Text('إطار تالٍ'),
+                              onPressed: () {
+                                _playerService.stepFrameForward();
+                                _flashCenterToast('إطار تالٍ (+1)');
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_hasPlaylist)
+                      ListTile(
+                        leading: const Icon(Icons.queue_music_rounded, color: AppColors.accent),
+                        title: Text('قائمة التشغيل (${_currentIndex + 1} / ${widget.playlist!.length})'),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showPlaylistQueueSheet();
                         },
                       ),
+                    if (_playerService.state.chapters.isNotEmpty)
+                      ListTile(
+                        leading: const Icon(Icons.bookmarks_outlined, color: AppColors.accent),
+                        title: Text('الفصول (${_playerService.state.chapters.length})'),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showChaptersSheet();
+                        },
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.terminal_rounded, color: AppColors.accentNeon),
+                      title: const Text('تبديل شاشة بيانات البث (Telemetry)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        setState(() => _showDiagnosticHud = !_showDiagnosticHud);
+                      },
                     ),
                   ],
                 ),
-                ListTile(
-                  leading: const Icon(Icons.picture_in_picture_alt_rounded, color: AppColors.accent),
-                  title: const Text('نافذة داخل نافذة (PiP)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _enterPiP();
-                  },
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.headphones_rounded, color: AppColors.accent),
-                  title: const Text('التشغيل في الخلفية (Background Play)'),
-                  value: _backgroundPlayEnabled,
-                  onChanged: (v) {
-                    setState(() => _backgroundPlayEnabled = v);
-                    Navigator.pop(ctx);
-                  },
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.loop_rounded, color: AppColors.accent),
-                  title: const Text('تكرار الفيديو تلقائياً (Loop)'),
-                  value: _loopEnabled,
-                  onChanged: (v) {
-                    setState(() => _loopEnabled = v);
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.camera_alt_outlined, color: AppColors.accentNeon),
-                  title: const Text('حفظ لقطة شاشة (PNG)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _saveUserScreenshot();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.child_care_rounded, color: AppColors.amberHighlight),
-                  title: const Text('تفعيل قفل الأطفال (Kids Lock)'),
-                  subtitle: const Text('الفتح بالنقر على الزوايا الأربع بالترتيب'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _setLockMode(_LockMode.kids);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.bedtime_outlined, color: AppColors.amberHighlight),
-                  title: Text(
-                    _sleepDeadline == null
-                        ? 'مؤقّت النوم'
-                        : 'مؤقّت النوم (${_sleepDeadline!.difference(DateTime.now()).inMinutes + 1} د)',
-                  ),
-                  trailing: Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final m in [0, 15, 30, 60])
-                        ActionChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(m == 0 ? 'إيقاف' : '${m}m'),
-                          onPressed: () {
-                            _setSleepTimer(m);
-                            Navigator.pop(ctx);
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.info_outline_rounded, color: AppColors.primaryLight),
-                  title: const Text('خصائص الملف والذكاء (Properties)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showMediaPropertiesDialog();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.tune_rounded, color: AppColors.primaryLight),
-                  title: const Text('الصورة والألوان / A-B Repeat / الأبعاد / فك التشفير'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    PlayerSettingsSheet.show(context, _playerService);
-                  },
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.skip_previous_outlined, size: 18),
-                          label: const Text('إطار سابق'),
-                          onPressed: () {
-                            _playerService.stepFrameBackward();
-                            _flashCenterToast('إطار سابق (-1)');
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.skip_next_outlined, size: 18),
-                          label: const Text('إطار تالٍ'),
-                          onPressed: () {
-                            _playerService.stepFrameForward();
-                            _flashCenterToast('إطار تالٍ (+1)');
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_hasPlaylist)
-                  ListTile(
-                    leading: const Icon(Icons.queue_music_rounded, color: AppColors.accent),
-                    title: Text('قائمة التشغيل (${_currentIndex + 1} / ${widget.playlist!.length})'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showPlaylistQueueSheet();
-                    },
-                  ),
-                if (_playerService.state.chapters.isNotEmpty)
-                  ListTile(
-                    leading: const Icon(Icons.bookmarks_outlined, color: AppColors.accent),
-                    title: Text('الفصول (${_playerService.state.chapters.length})'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showChaptersSheet();
-                    },
-                  ),
-                ListTile(
-                  leading: const Icon(Icons.terminal_rounded, color: AppColors.accentNeon),
-                  title: const Text('تبديل شاشة بيانات البث (Telemetry)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() => _showDiagnosticHud = !_showDiagnosticHud);
-                  },
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -1584,12 +1656,12 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.bracketRight) {
       final next = (_playerService.state.playbackRate + 0.25).clamp(0.25, 4.0);
-      _playerService.setPlaybackRate(next);
+      _setPlaybackRateAndPersist(next);
       _flashCenterToast('السرعة: ${next.toStringAsFixed(2)}x');
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.bracketLeft) {
       final next = (_playerService.state.playbackRate - 0.25).clamp(0.25, 4.0);
-      _playerService.setPlaybackRate(next);
+      _setPlaybackRateAndPersist(next);
       _flashCenterToast('السرعة: ${next.toStringAsFixed(2)}x');
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.period) {
@@ -2937,7 +3009,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen>
                         final rates = const [0.75, 1.0, 1.25, 1.5, 2.0];
                         final idx = rates.indexWhere((r) => (r - pState.playbackRate).abs() < 0.05);
                         final next = rates[(idx + 1) % rates.length];
-                        _playerService.setPlaybackRate(next);
+                        _setPlaybackRateAndPersist(next);
                         _flashCenterToast('السرعة: ${next}x');
                       },
                     ),

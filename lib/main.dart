@@ -205,15 +205,20 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final currentIndex = ref.watch(mainShellTabProvider).clamp(0, _screens.length - 1);
-    final isAmoled = ref.watch(appSettingsProvider).themeVariant == 'amoled';
-    final barSurface = isAmoled ? const Color(0xFF000000) : AppColors.surface;
+    final themeVariant = ref.watch(appSettingsProvider).themeVariant;
+    final isAmoled = themeVariant == 'amoled';
+    final isLight = themeVariant == 'light';
+    final barSurface = isLight
+        ? const Color(0xFFF8FAFC)
+        : (isAmoled ? const Color(0xFF000000) : AppColors.surface);
+    final barBorder = isLight ? const Color(0xFFE2E8F0) : AppColors.hairline;
 
     return Scaffold(
       body: IndexedStack(index: currentIndex, children: _screens),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: barSurface,
-          border: const Border(top: BorderSide(color: AppColors.hairline, width: 1)),
+          border: Border(top: BorderSide(color: barBorder, width: 1)),
         ),
         child: NavigationBar(
           height: 64,

@@ -7,9 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:subtitle_core/subtitle_core.dart';
 import 'package:vela_player/core/ai/realtime_coloring_provider.dart';
+import 'package:vela_player/core/backup/backup_service.dart';
+import 'package:vela_player/core/library/library_repository.dart';
 import 'package:vela_player/core/library/local_media_scanner.dart';
+import 'package:vela_player/core/library/playlist_repository.dart';
 import 'package:vela_player/core/preferences/app_preferences.dart';
 import 'package:vela_player/core/subtitles/subtitle_providers.dart';
+import 'package:vela_player/features/library/domain/models/media_item.dart';
 import 'package:vela_player/features/library/presentation/screens/mx_folders_screen.dart';
 import 'package:vela_player/features/player/presentation/widgets/realtime_ai_coloring_sheet.dart';
 import 'package:vela_player/features/settings/presentation/settings_screen.dart';
@@ -436,5 +440,236 @@ void main() {
     expect(container.read(realtimeColoringProvider).config.mode, equals(RealtimeColorMode.fansubDual));
     notifier.applyPreset(RealtimeColoringConfig.batterySaver);
     expect(container.read(realtimeColoringProvider).config.sampleIntervalMs, equals(900));
+  });
+
+  test('SubtitleWorkspaceNotifier addCue creates document, clearActiveTrack resets embedded mode, and built-in applyPreset keeps badge settings', () async {
+    final sp = await freshPrefs();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+    );
+    addTearDown(container.dispose);
+
+    final ws = container.read(subtitleWorkspaceProvider.notifier);
+    expect(container.read(subtitleWorkspaceProvider).document, isNull);
+
+    // 1. addCue works from scratch when document == null
+    ws.addCue(startMs: 1000, endMs: 4000, text: 'سطر مضاف يدوياً', speakerName: 'سارة');
+    final afterAdd = container.read(subtitleWorkspaceProvider);
+    expect(afterAdd.document, isNotNull);
+    expect(afterAdd.cues.length, equals(1));
+    expect(afterAdd.cues.first.text, equals('سطر مضاف يدوياً'));
+    expect(afterAdd.cues.first.speakerName, equals('سارة'));
+
+    // 2. applyPreset preserves badge preferences for built-in presets
+    ws.updateStyle(
+      afterAdd.style.copyWith(
+        showSpeakerBadge: true,
+        speakerBadgeIconStyle: SubtitleBadgeIconStyle.sparkle,
+        speakerBadgePlacement: SubtitleBadgePlacement.inlineStart,
+        speakerBadgeScale: 1.35,
+        speakerBadgeOpacity: 0.72,
+      ),
+    );
+    ws.applyPreset(SubtitleStyleConfig.auroraCyan);
+    final styled = container.read(subtitleWorkspaceProvider).style;
+    expect(styled.showSpeakerBadge, isTrue);
+    expect(styled.speakerBadgeIconStyle, equals(SubtitleBadgeIconStyle.sparkle));
+    expect(styled.speakerBadgePlacement, equals(SubtitleBadgePlacement.inlineStart));
+    expect(styled.speakerBadgeScale, closeTo(1.35, 1e-6));
+    expect(styled.speakerBadgeOpacity, closeTo(0.72, 1e-6));
+
+    // 3. clearActiveTrack clears manual cues, allowing live embedded subtitle mode, then clears embedded mode cleanly
+    ws.clearActiveTrack();
+    expect(container.read(subtitleWorkspaceProvider).document, isNull);
+    expect(container.read(subtitleWorkspaceProvider).cues, isEmpty);
+    expect(container.read(subtitleWorkspaceProvider).activeCue, isNull);
+
+    ws.activateEmbeddedSubtitleMode(trackLabel: 'عربي');
+    ws.updateEmbeddedLiveSubtitle('علي: نص مدمج', '');
+    final embedded = container.read(subtitleWorkspaceProvider);
+    expect(embedded.usingEmbeddedLiveTrack, isTrue);
+    expect(embedded.activeCue?.text, equals('نص مدمج'));
+
+    ws.clearActiveTrack();
+    final cleared = container.read(subtitleWorkspaceProvider);
+    expect(cleared.document, isNull);
+    expect(cleared.cues, isEmpty);
+    expect(cleared.usingEmbeddedLiveTrack, isFalse);
+    expect(cleared.activeCue, isNull);
+  });
+
+  test('LibraryNotifier.toggleFavoriteItem favorites an unscanned item by path and toggles back cleanly', () async {
+    final sp = await freshPrefs();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+    );
+    addTearDown(container.dispose);
+
+    final lib = container.read(libraryProvider.notifier);
+    final local = MediaItem(
+      id: 'local_unscanned_1',
+      title: 'Episode 01',
+      filePathOrUrl: '/storage/emulated/0/Movies/ep01.mkv',
+      type: MediaType.anime,
+      durationMs: 1440000,
+      addedAt: DateTime(2026, 12, 1),
+    );
+
+    lib.toggleFavoriteItem(local);
+    var found = container.read(libraryProvider).firstWhere(
+          (m) => m.filePathOrUrl == local.filePathOrUrl,
+        );
+    expect(found.isFavorite, isTrue);
+
+    lib.toggleFavoriteItem(local);
+    found = container.read(libraryProvider).firstWhere(
+          (m) => m.filePathOrUrl == local.filePathOrUrl,
+        );
+    expect(found.isFavorite, isFalse);
+  });
+
+  test('VelaBackupService v2 round-trip preserves styles, presets, characters, playlists, realtimeColoring, and MX settings', () async {
+    final sp = await freshPrefs();
+    final prefs = AppPreferences(sp);
+
+    await prefs.saveRealtimeColoringConfig(
+      const RealtimeColoringConfig(
+        enabled: true,
+        mode: RealtimeColorMode.exactEye,
+        colorFidelity: 0.91,
+        vibrancy: 0.77,
+        sampleIntervalMs: 320,
+      ),
+    );
+    await prefs.setThemeVariant('light');
+    await prefs.setMxViewMode('allFiles');
+    await prefs.setMxLayoutMode('grid');
+    await prefs.setDoubleTapSeekSeconds(15);
+    await prefs.setPinchZoomEnabled(false);
+
+    const activeStyle = SubtitleStyleConfig(
+      id: 'custom_1',
+      name: 'My Cinema Style',
+      fontSize: 30,
+      isCustomPreset: true,
+      showSpeakerBadge: true,
+      speakerBadgeIconStyle: SubtitleBadgeIconStyle.mic,
+      speakerBadgePlacement: SubtitleBadgePlacement.inlineStart,
+      speakerBadgeScale: 1.2,
+    );
+    final characters = [
+      const CharacterProfile(
+        characterId: 'char_hana',
+        name: 'Hana',
+        hairColorHex: '#38BDF8',
+        eyeColorHex: '#F472B6',
+        assignedSubtitleColorHex: '#38BDF8',
+      ),
+    ];
+    final playlists = [
+      MediaPlaylist(
+        id: 'pl_1',
+        name: 'Favorites',
+        mediaPaths: const ['/movies/a.mkv'],
+        createdAt: DateTime(2026, 12, 2),
+      ),
+    ];
+
+    final json = VelaBackupService.createBackupJson(
+      activeStyle: activeStyle,
+      customPresets: const [activeStyle],
+      characters: characters,
+      playlists: playlists,
+      prefs: prefs,
+    );
+    final parsed = VelaBackupService.parseBackupJson(json);
+
+    expect(parsed.schemaVersion, equals(2));
+    expect(parsed.activeStyle?.speakerBadgeIconStyle, equals(SubtitleBadgeIconStyle.mic));
+    expect(parsed.activeStyle?.speakerBadgePlacement, equals(SubtitleBadgePlacement.inlineStart));
+    expect(parsed.activeStyle?.speakerBadgeScale, closeTo(1.2, 1e-6));
+    expect(parsed.customPresets.length, equals(1));
+    expect(parsed.characters.single.name, equals('Hana'));
+    expect(parsed.playlists.single.name, equals('Favorites'));
+    expect(parsed.realtimeColoring?.mode, equals(RealtimeColorMode.exactEye));
+    expect(parsed.realtimeColoring?.colorFidelity, closeTo(0.91, 1e-6));
+    expect(parsed.settings['themeVariant'], equals('light'));
+    expect(parsed.settings['mxViewMode'], equals('allFiles'));
+    expect(parsed.settings['mxLayoutMode'], equals('grid'));
+    expect(parsed.settings['doubleTapSeekSeconds'], equals(15));
+    expect(parsed.settings['pinchZoomEnabled'], isFalse);
+  });
+
+  testWidgets('RealtimeAiColoringControls fits narrow 360x780 screen with zero overflow and previews sample ML output without live frame', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final sp = await freshPrefs();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Directionality(
+              textDirection: TextDirection.rtl,
+              child: RealtimeAiColoringControls(scrollable: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('لون الشعر بالضبط'), findsOneWidget);
+    await tester.ensureVisible(find.text('لون العين بالضبط'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('لون العين بالضبط'));
+    await tester.pumpAndSettle();
+    expect(
+      AppPreferences(sp).loadRealtimeColoringConfig().mode,
+      equals(RealtimeColorMode.exactEye),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SettingsScreen fits narrow 360x780 screen with zero overflow and shows backup restore & update check tiles', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final sp = await freshPrefs();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(sp)],
+        child: const MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: SettingsScreen(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.scrollUntilVisible(
+      find.text('6. عام والمظهر (General)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('6. عام والمظهر (General)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('استعادة نسخة احتياطية (JSON)'), findsOneWidget);
+    expect(find.text('التحقق من التحديثات (GitHub Releases)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

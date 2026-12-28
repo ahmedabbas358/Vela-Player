@@ -351,6 +351,44 @@ void main() {
       final eyeLab = LabColor.fromArgb(results[RealtimeColorMode.exactEye]!.primaryArgb);
       expect(hairLab.distanceTo(eyeLab), greaterThan(25.0));
     });
+
+    test('mediaKey scopes auto speaker cluster IDs per video while preserving null/empty compatibility', () {
+      final frame = buildTwoCharacterFrame(
+        mouthOpenOnRight: true,
+        rightHair: 0xFF38BDF8,
+        rightEye: 0xFFF472B6,
+      );
+      const cfg = RealtimeColoringConfig(
+        enabled: true,
+        mode: RealtimeColorMode.autoMl,
+      );
+
+      final engineA = RealtimeCharacterColorEngine();
+      final rA = engineA.processRgbaFrame(
+        frame: frame,
+        config: cfg,
+        mediaKey: '/movies/show_ep1.mkv',
+      );
+      final engineB = RealtimeCharacterColorEngine();
+      final rB = engineB.processRgbaFrame(
+        frame: frame,
+        config: cfg,
+        mediaKey: '/movies/show_ep2.mkv',
+      );
+      final engineNull = RealtimeCharacterColorEngine();
+      final rNull = engineNull.processRgbaFrame(
+        frame: frame,
+        config: cfg,
+      );
+
+      expect(rA.discoveredProfile, isNotNull);
+      expect(rB.discoveredProfile, isNotNull);
+      expect(rNull.discoveredProfile, isNotNull);
+      expect(rA.discoveredProfile!.characterId, startsWith('auto_spk_'));
+      expect(rB.discoveredProfile!.characterId, startsWith('auto_spk_'));
+      expect(rA.discoveredProfile!.characterId, isNot(equals(rB.discoveredProfile!.characterId)));
+      expect(rNull.discoveredProfile!.characterId, equals('auto_spk_1'));
+    });
   });
 }
 

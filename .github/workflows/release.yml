@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Release version (e.g. 2026.2.0)'
+        description: 'Release version (e.g. 2026.3.1)'
         required: true
-        default: '2026.3.0'
+        default: '2026.3.1'
       release_notes:
         description: 'Changelog / Release notes'
         required: false
-        default: 'Vela Player v2026.3.0 — Complete unified AI Media Player release: 3-tier resilient live frame capture (GPU RepaintBoundary -> mpv BGRA -> mpv JPEG + automatic HW->HW+ upgrade & black-frame rejection), live embedded MKV/MP4 subtitle routing directly into VelaColorNet with instant paused ML recompute & 4 quick AI presets, full subtitle display/icon/badge/size control center (7 badge icons, above/inline/hidden placement, size 12..52px, scale/opacity/padding), 14 subtitle formats (SRT/ASS/SSA/VTT/SUB/SBV/TTML/DFXP/SAMI/LRC/MPL2) with ISO-8859-6 & Windows-1256 Arabic decoding, 30 video + 26 audio formats, Pro Audio DSP (200% boost, 10-band EQ, Voice Clarity, R128 Loudness Norm, HDMI Passthrough, channel downmix, external audio loader), picture controls/chapters/frame-step/playlist queue, expanded desktop keyboard shortcuts, and 60fps decoupled ValueNotifier architecture.'
+        default: 'Vela Player v2026.3.1 — Comprehensive audit fix & completion release: fixed libmpv multi-filter DSP chain (lavfi=[...]), explicit startup hwdec mode application, stale media metadata/track/delay/rate reset on openFile, persistent playback rate & volume, bitmap subtitle (.sup/.idx) delay & visibility sync, mediaKey-scoped auto speaker cluster IDs, live preview sample coloring when paused without captured frames, manual addCue & clearActiveTrack & badge-preserving built-in presets, live favorites/progress sync across MX folders & videos, saved recent network streams, v2 JSON backup export/restore UI, GitHub Releases in-app update checker, custom scan folder removal chips, full settings search filtering, light theme polish, narrow-screen overflow fixes, Android cleartext/legacy storage/ACTION_VIEW media intents, and Android 13+ partial media permission support.'
 
 permissions:
   contents: write
@@ -89,7 +89,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.3.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.3.1' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -170,7 +170,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.3.1' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -231,7 +231,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.3.1' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -318,7 +318,7 @@ jobs:
             - **Checksums**: `SHA256SUMS.txt`
 
             ### ✨ Highlights
-            ${{ github.event.inputs.release_notes || 'Vela Player v2026.3.0 — Complete unified AI Media Player release: 3-tier resilient live frame capture (GPU RepaintBoundary -> mpv BGRA -> mpv JPEG + automatic HW->HW+ upgrade & black-frame rejection), live embedded MKV/MP4 subtitle routing directly into VelaColorNet with instant paused ML recompute & 4 quick AI presets, full subtitle display/icon/badge/size control center (7 badge icons, above/inline/hidden placement, size 12..52px, scale/opacity/padding), 14 subtitle formats (SRT/ASS/SSA/VTT/SUB/SBV/TTML/DFXP/SAMI/LRC/MPL2) with ISO-8859-6 & Windows-1256 Arabic decoding, 30 video + 26 audio formats, Pro Audio DSP (200% boost, 10-band EQ, Voice Clarity, R128 Loudness Norm, HDMI Passthrough, channel downmix, external audio loader), picture controls/chapters/frame-step/playlist queue, expanded desktop keyboard shortcuts, and 60fps decoupled ValueNotifier architecture.' }}
+            ${{ github.event.inputs.release_notes || 'Vela Player v2026.3.1 — Comprehensive audit fix & completion release: fixed libmpv multi-filter DSP chain (lavfi=[...]), explicit startup hwdec mode application, stale media metadata/track/delay/rate reset on openFile, persistent playback rate & volume, bitmap subtitle (.sup/.idx) delay & visibility sync, mediaKey-scoped auto speaker cluster IDs, live preview sample coloring when paused without captured frames, manual addCue & clearActiveTrack & badge-preserving built-in presets, live favorites/progress sync across MX folders & videos, saved recent network streams, v2 JSON backup export/restore UI, GitHub Releases in-app update checker, custom scan folder removal chips, full settings search filtering, light theme polish, narrow-screen overflow fixes, Android cleartext/legacy storage/ACTION_VIEW media intents, and Android 13+ partial media permission support.' }}
           files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

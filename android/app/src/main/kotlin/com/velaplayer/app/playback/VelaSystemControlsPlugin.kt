@@ -182,8 +182,12 @@ class VelaSystemControlsPlugin :
         grantResults: IntArray
     ): Boolean {
         if (requestCode != REQUEST_STORAGE_CODE) return false
-        val granted = grantResults.isNotEmpty() &&
-            grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+        } else {
+            grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+        }
         pendingPermissionResult?.success(granted)
         pendingPermissionResult = null
         return true

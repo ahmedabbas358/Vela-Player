@@ -88,7 +88,7 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
   void _showViewSortSheet() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -96,6 +96,7 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
         builder: (ctx, ref, _) {
           final s = ref.watch(appSettingsProvider);
           final n = ref.read(appSettingsProvider.notifier);
+          final isLight = Theme.of(ctx).brightness == Brightness.light;
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -127,7 +128,13 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
                       ),
                     ],
                     selected: {s.mxViewMode},
-                    onSelectionChanged: (sel) => n.setMxViewMode(sel.first),
+                    onSelectionChanged: (sel) {
+                      n.setMxViewMode(sel.first);
+                      setState(() {
+                        _activeFilter =
+                            sel.first == 'folders' ? 'all' : 'allVideos';
+                      });
+                    },
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -167,7 +174,16 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
                         ('duration', 'المدة'),
                       ])
                         ChoiceChip(
-                          label: Text(opt.$2),
+                          label: Text(
+                            opt.$2,
+                            style: TextStyle(
+                              color: s.mxSortField == opt.$1
+                                  ? Colors.white
+                                  : (isLight
+                                      ? const Color(0xFF0F172A)
+                                      : Colors.white70),
+                            ),
+                          ),
                           selected: s.mxSortField == opt.$1,
                           selectedColor: AppColors.primary,
                           onSelected: (_) => n.setMxSortField(opt.$1),
@@ -222,10 +238,30 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
 
   List<ScannedVideoEntry> _filteredVideos(
     List<ScannedVideoEntry> all,
+    List<MediaItem> library,
     AppSettingsState s,
   ) {
+    final libMap = {for (final m in library) m.filePathOrUrl: m};
     final q = _searchQuery.toLowerCase();
-    final list = all.where((e) {
+    final merged = all.map((e) {
+      final live = libMap[e.item.filePathOrUrl];
+      if (live == null) return e;
+      return ScannedVideoEntry(
+        item: e.item.copyWith(
+          isFavorite: live.isFavorite,
+          lastPositionMs: live.lastPositionMs,
+          durationMs:
+              live.durationMs > 0 ? live.durationMs : e.item.durationMs,
+          lastWatchedAt: live.lastWatchedAt ?? e.item.lastWatchedAt,
+        ),
+        sizeBytes: e.sizeBytes,
+        modifiedAt: e.modifiedAt,
+        hasCompanionSubtitle: e.hasCompanionSubtitle,
+        folderPath: e.folderPath,
+        isAudioOnly: e.isAudioOnly,
+      );
+    });
+    final list = merged.where((e) {
       if (q.isNotEmpty && !e.item.title.toLowerCase().contains(q)) {
         return false;
       }
@@ -277,7 +313,7 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
     final isGrid = settings.mxLayoutMode == 'grid';
 
     final folders = _sortedFolders(scanState.folders, settings);
-    final allVideos = _filteredVideos(scanState.allVideos, settings);
+    final allVideos = _filteredVideos(scanState.allVideos, library, settings);
     final playlist = allVideos.map((e) => e.item).toList();
 
     // Find most recently watched item for MX Resume FAB
@@ -462,8 +498,14 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               children: [
-                _filterChip('all', 'المجلدات'),
-                _filterChip('allVideos', 'الكل'),
+                _filterChip('all', 'المجلدات', selectedOverride: showFolders),
+                _filterChip(
+                  'allVideos',
+                  'الكل',
+                  selectedOverride: _activeFilter == 'allVideos' ||
+                      (_activeFilter == 'all' &&
+                          settings.mxViewMode == 'allFiles'),
+                ),
                 _filterChip('continue', 'متابعة المشاهدة'),
                 _filterChip('new', 'جديد'),
                 _filterChip('favorites', 'المفضلة'),
@@ -511,17 +553,35 @@ class _MxFoldersScreenState extends ConsumerState<MxFoldersScreen> {
     );
   }
 
-  Widget _filterChip(String id, String label) {
-    final selected = _activeFilter == id;
+  Widget _filterChip(String id, String label, {bool? selectedOverride}) {
+    final selected = selectedOverride ?? (_activeFilter == id);
+    final isLight = Theme.of(context).brightness == Brightness.light;
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 8),
       child: ChoiceChip(
-        label: Text(label, style: const TextStyle(fontSize: 11.5)),
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            color: selected
+                ? Colors.white
+                : (isLight ? const Color(0xFF0F172A) : Colors.white70),
+          ),
+        ),
         selected: selected,
         selectedColor: AppColors.primary,
-        backgroundColor: AppColors.surfaceVariant,
+        backgroundColor: isLight
+            ? const Color(0xFFE2E8F0)
+            : AppColors.surfaceVariant,
         visualDensity: VisualDensity.compact,
-        onSelected: (_) => setState(() => _activeFilter = id),
+        onSelected: (_) {
+          if (id == 'all') {
+            ref.read(appSettingsProvider.notifier).setMxViewMode('folders');
+          } else if (id == 'allVideos') {
+            ref.read(appSettingsProvider.notifier).setMxViewMode('allFiles');
+          }
+          setState(() => _activeFilter = id);
+        },
       ),
     );
   }

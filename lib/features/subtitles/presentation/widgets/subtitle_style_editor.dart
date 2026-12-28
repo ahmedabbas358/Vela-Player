@@ -1243,8 +1243,19 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
     final estColor = useLiveAi
         ? Color(rt.liveSceneBgArgb)
         : _estimatedColor(style.previewSceneMode);
+    final sampleAi = (rt.config.enabled && !rt.hasLivePrediction)
+        ? ref.read(realtimeColoringProvider.notifier).previewForPigments(
+              hairArgb: 0xFF38BDF8,
+              eyeArgb: 0xFFF472B6,
+              sceneBgArgb: estColor.toARGB32(),
+            )
+        : null;
     final aiDotColor = rt.config.enabled
-        ? Color(rt.hasLivePrediction ? rt.livePrimaryArgb : 0xFF22D3EE)
+        ? Color(
+            rt.hasLivePrediction
+                ? rt.livePrimaryArgb
+                : (sampleAi?.primaryArgb ?? 0xFF22D3EE),
+          )
         : Colors.white38;
 
     return Container(
@@ -1273,11 +1284,20 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
             left: 8,
             child: Row(
               children: [
-                _sceneChip(ref, style, SceneLightingMode.darkNight, 'ليلي'),
-                _sceneChip(ref, style, SceneLightingMode.brightDay, 'ساطع'),
-                _sceneChip(ref, style, SceneLightingMode.colorfulAnime, 'أنمي'),
-                _sceneChip(ref, style, SceneLightingMode.sunset, 'غروب'),
-                const Spacer(),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _sceneChip(ref, style, SceneLightingMode.darkNight, 'ليلي'),
+                        _sceneChip(ref, style, SceneLightingMode.brightDay, 'ساطع'),
+                        _sceneChip(ref, style, SceneLightingMode.colorfulAnime, 'أنمي'),
+                        _sceneChip(ref, style, SceneLightingMode.sunset, 'غروب'),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 InkWell(
                   borderRadius: BorderRadius.circular(999),
                   onTap: () => ref
@@ -1335,12 +1355,22 @@ class SubtitleScenePreviewBanner extends ConsumerWidget {
                     : null,
                 secondaryText: secondaryText,
                 speakerName: sampleCue?.speakerName ?? 'أليس',
-                liveMlPrimaryColor: useLiveAi ? Color(rt.livePrimaryArgb) : null,
-                liveMlOutlineColor: useLiveAi && rt.config.coloredOutlineEnabled
-                    ? Color(rt.liveOutlineArgb)
+                liveMlPrimaryColor: useLiveAi
+                    ? Color(rt.livePrimaryArgb)
+                    : (sampleAi != null ? Color(sampleAi.primaryArgb) : null),
+                liveMlOutlineColor: rt.config.coloredOutlineEnabled
+                    ? (useLiveAi
+                        ? Color(rt.liveOutlineArgb)
+                        : (sampleAi != null
+                            ? Color(sampleAi.outlineArgb)
+                            : null))
                     : null,
-                liveMlGlowColor: useLiveAi ? Color(rt.liveGlowArgb) : null,
-                liveMlOutlineWidth: useLiveAi ? rt.liveOutlineWidth : null,
+                liveMlGlowColor: useLiveAi
+                    ? Color(rt.liveGlowArgb)
+                    : (sampleAi != null ? Color(sampleAi.glowArgb) : null),
+                liveMlOutlineWidth: useLiveAi
+                    ? rt.liveOutlineWidth
+                    : sampleAi?.outlineWidth,
                 liveHairColor: useLiveAi
                     ? Color(rt.liveHairArgb)
                     : const Color(0xFF38BDF8),

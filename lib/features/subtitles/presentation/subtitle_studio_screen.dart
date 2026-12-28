@@ -327,7 +327,6 @@ class _SubtitleStudioScreenState extends ConsumerState<SubtitleStudioScreen>
     }
 
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

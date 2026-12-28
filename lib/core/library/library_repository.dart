@@ -78,6 +78,26 @@ class LibraryNotifier extends StateNotifier<List<MediaItem>> {
     _save();
   }
 
+  void toggleFavoriteItem(MediaItem item) {
+    final idx = state.indexWhere(
+      (m) => m.filePathOrUrl == item.filePathOrUrl || m.id == item.id,
+    );
+    if (idx != -1) {
+      final next = List<MediaItem>.from(state);
+      next[idx] = next[idx].copyWith(isFavorite: !next[idx].isFavorite);
+      state = next;
+    } else {
+      state = [item.copyWith(isFavorite: true), ...state];
+    }
+    _save();
+  }
+
+  void replaceAllFromJson(List<Map<String, dynamic>> rawItems) {
+    if (rawItems.isEmpty) return;
+    state = rawItems.map(_fromJson).toList();
+    _save();
+  }
+
   void removeItem(String id) {
     state = state.where((item) => item.id != id).toList();
     _save();

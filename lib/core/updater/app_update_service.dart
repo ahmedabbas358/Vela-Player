@@ -69,7 +69,7 @@ class AppUpdateInfo {
 class AppUpdateService {
   static const String repoOwner = 'ahmedabbas358';
   static const String repoName = 'Vela-Player';
-  static const String currentAppVersion = '2026.3.0';
+  static const String currentAppVersion = '2026.3.1';
 
   static final AppUpdateService instance = AppUpdateService._();
   AppUpdateService._();
@@ -105,12 +105,13 @@ class AppUpdateService {
           .map((item) => ReleaseAsset.fromJson(item as Map<String, dynamic>))
           .toList();
 
-      // Locate universal or arm64 apk
+      // Locate universal or arm64 apk (case-insensitive for release asset names)
       String? primaryApk;
       for (final asset in assets) {
-        if (asset.name.endsWith('.apk')) {
-          if (asset.name.contains('arm64') ||
-              asset.name.contains('universal') ||
+        final lowerName = asset.name.toLowerCase();
+        if (lowerName.endsWith('.apk')) {
+          if (lowerName.contains('arm64') ||
+              lowerName.contains('universal') ||
               primaryApk == null) {
             primaryApk = asset.downloadUrl;
           }

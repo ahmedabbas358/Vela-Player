@@ -34,10 +34,10 @@ class RealtimeAiColoringSheet extends ConsumerWidget {
     final maxH = MediaQuery.of(context).size.height * 0.86;
     return Container(
       height: maxH,
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppColors.glassBorder)),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: const Border(top: BorderSide(color: AppColors.glassBorder)),
       ),
       child: Column(
         children: [
@@ -113,15 +113,35 @@ class RealtimeAiColoringControls extends ConsumerWidget {
     final charRepo = ref.read(characterRepositoryProvider.notifier);
     final allChars = ref.watch(characterRepositoryProvider);
 
+    final samplePred = (!rt.hasLivePrediction && cfg.enabled)
+        ? notifier.previewForPigments(
+            hairArgb: 0xFFE11D48,
+            eyeArgb: 0xFF38BDF8,
+            sceneBgArgb: 0xFF10131C,
+          )
+        : null;
     final previewPrimary = rt.hasLivePrediction
         ? Color(rt.livePrimaryArgb)
-        : const Color(0xFF7DD3FC);
-    final previewOutline = rt.hasLivePrediction && cfg.coloredOutlineEnabled
-        ? Color(rt.liveOutlineArgb)
+        : (samplePred != null
+            ? Color(samplePred.primaryArgb)
+            : const Color(0xFF7DD3FC));
+    final previewOutline = cfg.coloredOutlineEnabled
+        ? (rt.hasLivePrediction
+            ? Color(rt.liveOutlineArgb)
+            : (samplePred != null
+                ? Color(samplePred.outlineArgb)
+                : const Color(0xFF0A0D14)))
         : const Color(0xFF0A0D14);
+    final previewOutlineWidth = rt.hasLivePrediction
+        ? rt.liveOutlineWidth
+        : (samplePred?.outlineWidth ?? 2.6);
     final previewBg = rt.hasLivePrediction
         ? Color(rt.liveSceneBgArgb)
         : const Color(0xFF10131C);
+    final previewHair =
+        rt.hasLivePrediction ? Color(rt.liveHairArgb) : const Color(0xFFE11D48);
+    final previewEye =
+        rt.hasLivePrediction ? Color(rt.liveEyeArgb) : const Color(0xFF38BDF8);
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,10 +226,13 @@ class RealtimeAiColoringControls extends ConsumerWidget {
                       'ثقة ${(rt.confidence * 100).round()}% • ${rt.lastLatencyMs.toStringAsFixed(1)}ms',
                       AppColors.accentNeon,
                     ),
-                  if (rt.hasLivePrediction)
+                  if (rt.hasLivePrediction || samplePred != null)
                     _badge(
-                      'تباين ${rt.contrastRatio.toStringAsFixed(1)}:1',
-                      rt.contrastRatio >= 4.5
+                      'تباين ${(rt.hasLivePrediction ? rt.contrastRatio : samplePred!.contrastRatio).toStringAsFixed(1)}:1',
+                      (rt.hasLivePrediction
+                                  ? rt.contrastRatio
+                                  : samplePred!.contrastRatio) >=
+                              4.5
                           ? AppColors.success
                           : AppColors.warning,
                     ),
@@ -248,7 +271,7 @@ class RealtimeAiColoringControls extends ConsumerWidget {
                           fontWeight: FontWeight.w800,
                           foreground: Paint()
                             ..style = PaintingStyle.stroke
-                            ..strokeWidth = (rt.liveOutlineWidth * 1.9).clamp(2.5, 8.0)
+                            ..strokeWidth = (previewOutlineWidth * 1.9).clamp(2.5, 8.0)
                             ..strokeJoin = StrokeJoin.round
                             ..color = previewOutline,
                         ),
@@ -276,11 +299,11 @@ class RealtimeAiColoringControls extends ConsumerWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _swatchPill('شعر', Color(rt.liveHairArgb)),
-                  _swatchPill('عين', Color(rt.liveEyeArgb)),
+                  _swatchPill('شعر', previewHair),
+                  _swatchPill('عين', previewEye),
                   if (rt.hasHeterochromia)
                     _swatchPill('عين 2', Color(rt.liveSecondaryEyeArgb!)),
-                  _swatchPill('خلفية', Color(rt.liveSceneBgArgb)),
+                  _swatchPill('خلفية', previewBg),
                   _swatchPill('الناتج', previewPrimary),
                 ],
               ),

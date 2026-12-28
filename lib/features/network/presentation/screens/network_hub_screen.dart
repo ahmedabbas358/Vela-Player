@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/downloads/download_manager.dart';
+import '../../../../core/preferences/app_preferences.dart';
 import '../../../player/presentation/video_player_screen.dart';
 import '../../domain/models/download_task.dart';
 
-/// Working Network Hub: direct HTTP/HLS/DASH streaming launcher + real background HTTP downloader.
+/// Working Network Hub: direct HTTP/HLS/DASH/RTSP/RTMP/UDP/MMS/FTP streaming launcher,
+/// persisted recent streams history, and real background HTTP downloader.
 class NetworkHubScreen extends ConsumerStatefulWidget {
   const NetworkHubScreen({super.key});
 
@@ -19,11 +21,48 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
   late final TabController _tabController;
   final TextEditingController _urlCtrl = TextEditingController();
   final TextEditingController _titleCtrl = TextEditingController();
+  List<Map<String, dynamic>> _recentStreams = const [];
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _loadRecentStreams();
+  }
+
+  void _loadRecentStreams() {
+    try {
+      final saved = ref.read(appPreferencesProvider).loadSavedStreamsJson();
+      _recentStreams = List<Map<String, dynamic>>.from(saved);
+    } catch (_) {}
+  }
+
+  Future<void> _recordRecentStream(String url, String title) async {
+    final entry = {
+      'url': url,
+      'title': title,
+      'playedAt': DateTime.now().toIso8601String(),
+    };
+    final next = [
+      entry,
+      ..._recentStreams.where((item) => item['url'] != url),
+    ].take(20).toList();
+    if (mounted) {
+      setState(() => _recentStreams = next);
+    }
+    try {
+      await ref.read(appPreferencesProvider).saveSavedStreamsJson(next);
+    } catch (_) {}
+  }
+
+  Future<void> _removeRecentStream(String url) async {
+    final next = _recentStreams.where((item) => item['url'] != url).toList();
+    if (mounted) {
+      setState(() => _recentStreams = next);
+    }
+    try {
+      await ref.read(appPreferencesProvider).saveSavedStreamsJson(next);
+    } catch (_) {}
   }
 
   @override
@@ -44,8 +83,8 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
     'ftp://',
   ];
 
-  void _streamUrl() {
-    final url = _urlCtrl.text.trim();
+  void _streamUrl({String? overrideUrl, String? overrideTitle}) {
+    final url = (overrideUrl ?? _urlCtrl.text).trim();
     final lower = url.toLowerCase();
     final valid = url.isNotEmpty && _streamSchemes.any(lower.startsWith);
     if (!valid) {
@@ -59,9 +98,10 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
       );
       return;
     }
-    final title = _titleCtrl.text.trim().isNotEmpty
-        ? _titleCtrl.text.trim()
+    final title = (overrideTitle ?? _titleCtrl.text).trim().isNotEmpty
+        ? (overrideTitle ?? _titleCtrl.text).trim()
         : 'بث مباشر';
+    _recordRecentStream(url, title);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => VideoPlayerScreen(videoPath: url, videoTitle: title),
@@ -100,7 +140,6 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
     final downloads = ref.watch(downloadManagerProvider);
 
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: const Text(
           'البث المباشر والتنزيلات',
@@ -134,7 +173,6 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
                   hintText: 'https://example.com/movie.mkv  أو  rtsp://...',
                   prefixIcon: const Icon(Icons.link_rounded, color: AppColors.accent),
                   filled: true,
-                  fillColor: AppColors.surfaceVariant,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide.none,
@@ -147,7 +185,6 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
                 decoration: InputDecoration(
                   labelText: 'اسم اختياري للعرض والحفظ',
                   filled: true,
-                  fillColor: AppColors.surfaceVariant,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide.none,
@@ -188,7 +225,7 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceVariant,
+                  color: AppColors.primary.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.hairline),
                 ),
@@ -197,6 +234,57 @@ class _NetworkHubScreenState extends ConsumerState<NetworkHubScreen>
                   style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
               ),
+              if (_recentStreams.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                const Text(
+                  'الروابط الأخيرة',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                for (final item in _recentStreams)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(
+                        Icons.history_rounded,
+                        color: AppColors.accent,
+                      ),
+                      title: Text(
+                        (item['title'] as String?) ?? 'بث مباشر',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        (item['url'] as String?) ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'حذف الرابط',
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        onPressed: () {
+                          final u = item['url'] as String?;
+                          if (u != null) _removeRecentStream(u);
+                        },
+                      ),
+                      onTap: () {
+                        final u = item['url'] as String?;
+                        if (u != null && u.isNotEmpty) {
+                          _streamUrl(
+                            overrideUrl: u,
+                            overrideTitle: item['title'] as String?,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+              ],
             ],
           ),
           downloads.isEmpty

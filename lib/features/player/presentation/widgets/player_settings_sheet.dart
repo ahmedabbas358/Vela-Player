@@ -7,22 +7,34 @@ import '../../../../core/player/player_service.dart';
 /// Bottom sheet for Decoder switching, Aspect Ratio, A-B Repeat, and Kids Lock.
 class PlayerSettingsSheet extends StatelessWidget {
   final PlayerService playerService;
+  final VoidCallback? onEnableKidsLock;
 
-  const PlayerSettingsSheet({super.key, required this.playerService});
+  const PlayerSettingsSheet({
+    super.key,
+    required this.playerService,
+    this.onEnableKidsLock,
+  });
 
-  static Future<void> show(BuildContext context, PlayerService playerService) {
+  static Future<void> show(
+    BuildContext context,
+    PlayerService playerService, {
+    VoidCallback? onEnableKidsLock,
+  }) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => PlayerSettingsSheet(playerService: playerService),
+      builder: (context) => PlayerSettingsSheet(
+        playerService: playerService,
+        onEnableKidsLock: onEnableKidsLock,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: playerService,
+    return ListenableBuilder(
+      listenable: playerService,
       builder: (context, _) {
         final state = playerService.state;
 
@@ -456,8 +468,12 @@ class PlayerSettingsSheet extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   onPressed: () {
-                    playerService.setKidsLocked(true);
                     Navigator.of(context).pop();
+                    if (onEnableKidsLock != null) {
+                      onEnableKidsLock!();
+                    } else {
+                      playerService.setKidsLocked(true);
+                    }
                   },
                 ),
               ),

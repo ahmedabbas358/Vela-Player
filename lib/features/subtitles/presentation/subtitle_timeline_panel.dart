@@ -81,7 +81,12 @@ class SubtitleTimelinePanel extends ConsumerWidget {
 
         return InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => onSeekToCue?.call(cue.startTime),
+          onTap: () => onSeekToCue?.call(
+            Duration(
+              milliseconds: (cue.startMs + ws.offset.inMilliseconds)
+                  .clamp(0, 0x7FFFFFFF),
+            ),
+          ),
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(

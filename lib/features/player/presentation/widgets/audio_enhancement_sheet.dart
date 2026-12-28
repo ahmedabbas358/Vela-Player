@@ -43,8 +43,8 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.playerService,
+    return ListenableBuilder(
+      listenable: widget.playerService,
       builder: (context, _) {
         final state = widget.playerService.state;
 
@@ -303,27 +303,34 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        state.isAudioBoosted
-                            ? Icons.offline_bolt_rounded
-                            : Icons.volume_up_rounded,
-                        color: state.isAudioBoosted
-                            ? AppColors.accent
-                            : AppColors.primaryLight,
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        'مستوى الصوت ومضخم الصوت (Audio Boost)',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(
+                          state.isAudioBoosted
+                              ? Icons.offline_bolt_rounded
+                              : Icons.volume_up_rounded,
+                          color: state.isAudioBoosted
+                              ? AppColors.accent
+                              : AppColors.primaryLight,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        const Flexible(
+                          child: Text(
+                            'مستوى الصوت ومضخم الصوت (Audio Boost)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -374,47 +381,32 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
 
         // Night Mode Switch
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.04),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.white10),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.nights_stay_rounded, color: Colors.amberAccent),
-                  SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'الوضع الليلي (Night Mode)',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      Text(
-                        'موازنة الصوت: رفع الهمس وخفض الانفجارات المفاجئة',
-                        style: TextStyle(color: Colors.white54, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ],
+          child: SwitchListTile(
+            secondary: const Icon(
+              Icons.nights_stay_rounded,
+              color: Colors.amberAccent,
+            ),
+            title: const Text(
+              'الوضع الليلي (Night Mode)',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 13.5,
               ),
-              Switch(
-                value: state.isNightMode,
-                activeTrackColor: Colors.amberAccent,
-                activeThumbColor: Colors.white,
-                onChanged: (_) {
-                  widget.playerService.toggleNightMode();
-                },
-              ),
-            ],
+            ),
+            subtitle: const Text(
+              'موازنة الصوت: رفع الهمس وخفض الانفجارات المفاجئة',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+            value: state.isNightMode,
+            activeTrackColor: Colors.amberAccent,
+            activeThumbColor: Colors.white,
+            onChanged: (_) => widget.playerService.toggleNightMode(),
           ),
         ),
         const SizedBox(height: 12),
@@ -678,14 +670,21 @@ class _AudioEnhancementSheetState extends State<AudioEnhancementSheet>
               if (track.codec != null && track.codec!.isNotEmpty)
                 track.codec!.toUpperCase(),
             ].join(' • ');
+            final trackLabel = switch (track.id) {
+              'auto' => 'تلقائي (Auto)',
+              'no' => 'بدون صوت (إيقاف)',
+              _ => track.title ?? track.language ?? 'مسار ${track.id}',
+            };
             return ListTile(
               dense: true,
               leading: Icon(
-                Icons.audiotrack_rounded,
+                track.id == 'no'
+                    ? Icons.volume_off_rounded
+                    : Icons.audiotrack_rounded,
                 color: isSelected ? AppColors.primaryLight : Colors.white54,
               ),
               title: Text(
-                track.title ?? track.language ?? 'مسار ${track.id}',
+                trackLabel,
                 style: TextStyle(
                   color: isSelected ? Colors.white : Colors.white70,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,

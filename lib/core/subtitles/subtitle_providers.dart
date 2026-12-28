@@ -242,6 +242,19 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
     );
   }
 
+  /// Clears active document/embedded cues (used when disabling subs or switching to bitmap tracks).
+  void clearActiveTrack() {
+    state = state.copyWith(
+      clearDocument: true,
+      clearFileName: true,
+      clearFilePath: true,
+      clearActiveCue: true,
+      clearActiveSecondaryCue: true,
+      usingEmbeddedLiveTrack: false,
+      clearEmbeddedLabel: true,
+    );
+  }
+
   /// Updates the live embedded subtitle text emitted by libmpv `stream.subtitle`.
   /// Returns true if the active dialogue line changed (used to trigger immediate AI frame capture!).
   bool updateEmbeddedLiveSubtitle(
@@ -435,11 +448,21 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
   }
 
   void applyPreset(SubtitleStyleConfig preset) {
-    // Preserve user's speaker colors when switching visual preset.
-    final merged = preset.copyWith(
-      speakerColors: state.style.speakerColors,
-      showDualSubtitles: state.style.showDualSubtitles,
-    );
+    // Preserve user's speaker colors and dual toggle; for built-in presets also keep badge prefs.
+    final merged = preset.isCustomPreset
+        ? preset.copyWith(
+            speakerColors: state.style.speakerColors,
+            showDualSubtitles: state.style.showDualSubtitles,
+          )
+        : preset.copyWith(
+            speakerColors: state.style.speakerColors,
+            showDualSubtitles: state.style.showDualSubtitles,
+            showSpeakerBadge: state.style.showSpeakerBadge,
+            speakerBadgeIconStyle: state.style.speakerBadgeIconStyle,
+            speakerBadgePlacement: state.style.speakerBadgePlacement,
+            speakerBadgeScale: state.style.speakerBadgeScale,
+            speakerBadgeOpacity: state.style.speakerBadgeOpacity,
+          );
     updateStyle(merged);
   }
 
@@ -699,6 +722,26 @@ class SubtitleWorkspaceNotifier extends StateNotifier<SubtitleWorkspaceState> {
       text: text,
       speakerName: speakerName,
     );
+    if (state.document == null) {
+      final doc = UnifiedSubtitleDocument(
+        documentId: 'doc_manual_${DateTime.now().millisecondsSinceEpoch}',
+        title: 'manual_subtitles.srt',
+        format: SubtitleSourceFormat.srt,
+        sourceFingerprint: 'manual',
+        cues: [newCue],
+      );
+      state = state.copyWith(
+        document: doc,
+        fileName: 'manual_subtitles.srt',
+        encodingName: 'UTF-8',
+        healthReport: SubtitleHealthEvaluator.evaluate([newCue]),
+        usingEmbeddedLiveTrack: false,
+        clearEmbeddedLabel: true,
+        clearActiveCue: true,
+      );
+      updatePosition(Duration(milliseconds: _lastPositionMs));
+      return;
+    }
     final next = [...state.cues, newCue]
       ..sort((a, b) => a.startMs.compareTo(b.startMs));
     _commitNewVersion(

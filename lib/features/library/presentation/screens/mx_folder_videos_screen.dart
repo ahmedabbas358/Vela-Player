@@ -112,7 +112,19 @@ class MxVideoTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final item = entry.item;
+    final library = ref.watch(libraryProvider);
+    final live = library
+        .where((m) => m.filePathOrUrl == entry.item.filePathOrUrl)
+        .firstOrNull;
+    final item = live != null
+        ? entry.item.copyWith(
+            isFavorite: live.isFavorite,
+            lastPositionMs: live.lastPositionMs,
+            durationMs:
+                live.durationMs > 0 ? live.durationMs : entry.item.durationMs,
+            lastWatchedAt: live.lastWatchedAt ?? entry.item.lastWatchedAt,
+          )
+        : entry.item;
     final isNew = !item.hasStartedWatching;
     final ext = item.filePathOrUrl.contains('.')
         ? item.filePathOrUrl.split('.').last.toUpperCase().split('?').first
@@ -410,7 +422,7 @@ class MxVideoTile extends ConsumerWidget {
                   color: item.isFavorite ? AppColors.rose : AppColors.textMuted,
                 ),
                 onPressed: () =>
-                    ref.read(libraryProvider.notifier).toggleFavorite(item.id),
+                    ref.read(libraryProvider.notifier).toggleFavoriteItem(item),
               ),
               _moreMenu(context, ref),
             ],
@@ -484,9 +496,14 @@ class _MxFolderVideosScreenState extends ConsumerState<MxFolderVideosScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
+    final scanState = ref.watch(localMediaFoldersProvider);
+    final activeFolder = scanState.folders
+            .where((f) => f.path == widget.folder.path)
+            .firstOrNull ??
+        widget.folder;
     final isGrid = settings.mxLayoutMode == 'grid';
 
-    final list = widget.folder.videos.where((e) {
+    final list = activeFolder.videos.where((e) {
       if (_query.isEmpty) return true;
       return e.item.title.toLowerCase().contains(_query.toLowerCase());
     }).toList();

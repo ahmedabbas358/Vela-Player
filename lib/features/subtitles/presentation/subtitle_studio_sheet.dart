@@ -47,10 +47,10 @@ class _SubtitleStudioSheetState extends State<SubtitleStudioSheet> {
 
     return Container(
       height: maxH,
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppColors.glassBorder)),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: const Border(top: BorderSide(color: AppColors.glassBorder)),
       ),
       child: Column(
         children: [

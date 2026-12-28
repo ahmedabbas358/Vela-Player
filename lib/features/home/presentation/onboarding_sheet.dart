@@ -49,7 +49,7 @@ class OnboardingSheet extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             const Text(
-              'مرحباً بك في Vela Player v2026.3.0',
+              'مرحباً بك في Vela Player v2026.3.1',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
             ),
