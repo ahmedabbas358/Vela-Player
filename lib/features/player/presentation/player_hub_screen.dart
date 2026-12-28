@@ -194,7 +194,7 @@ class PlayerHubScreen extends ConsumerWidget {
                 const Spacer(),
                 TextButton(
                   onPressed: () =>
-                      ref.read(mainShellTabProvider.notifier).state = 1,
+                      ref.read(mainShellTabProvider.notifier).state = 0,
                   child: const Text('عرض المكتبة'),
                 ),
               ],

@@ -11,6 +11,7 @@ import '../../../../core/characters/character_repository.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/subtitles/subtitle_file_io.dart';
 import '../../../../core/subtitles/subtitle_providers.dart';
+import '../../../player/presentation/widgets/realtime_ai_coloring_sheet.dart';
 import 'color_picker_dialog.dart';
 import 'subtitle_font_helper.dart';
 
@@ -48,12 +49,8 @@ class FrameColorAnalyzer {
 }
 
 /// Flagship Character-Adaptive Identity Studio panel.
-/// Supports:
-/// - REAL image/frame pixel extraction (hair, secondary hair, eyes, heterochromia, clothing)
-/// - 6 color selection strategies + Eye/Hair blend slider
-/// - Per-character font family, scale, weight, italic, outline, background & animation
-/// - Aliases, Lock/Unlock, Merge, Split, JSON Pack Import/Export
-/// - 1-tap sync from detected subtitle speakers
+/// Zero-upload real-time VelaColorNet AI controls live right at the top,
+/// followed by auto-discovered and saved character identities (optional manual edits).
 class CharacterIdentityPanel extends ConsumerWidget {
   final Future<Uint8List?> Function()? onCaptureCurrentFrame;
 
@@ -68,6 +65,14 @@ class CharacterIdentityPanel extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        // Zero-wait Automatic Real-Time AI Coloring Center (no image upload required!)
+        const RealtimeAiColoringControls(),
+        const Divider(height: 28),
+        const Text(
+          'إدارة الشخصيات المحفوظة (اختياري)',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+        ),
+        const SizedBox(height: 10),
         // Action Bar
         Wrap(
           spacing: 8,
@@ -153,29 +158,14 @@ class CharacterIdentityPanel extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
 
-        // Info note
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppColors.primary.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.primary.withValues(alpha: 0.35)),
-          ),
-          child: const Text(
-            'التلوين التكيّفي حسب الشخصية: استورد صورة شخصية أو التقط إطاراً حياً من الفيديو لتحليل ألوان الشعر والعينين (بما فيها العيون المتغايرة اللون Heterochromia) بـ CIE-L*a*b* K-Means وحفظ هوية دائمة تُطبّق تلقائياً عند حديث الشخصية.',
-            style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
-          ),
-        ),
-        const SizedBox(height: 12),
-
         if (characters.isEmpty)
           const Padding(
-            padding: EdgeInsets.all(24),
+            padding: EdgeInsets.all(20),
             child: Center(
               child: Text(
-                'لا توجد ملفات شخصيات بعد — اضغط "إضافة شخصية" أو "استيراد المتحدثين".',
+                'ستظهر هنا الشخصيات المكتشفة تلقائياً أثناء التشغيل — أو يمكنك إضافة/تخصيص أي شخصية يدوياً.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary),
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
               ),
             ),
           )

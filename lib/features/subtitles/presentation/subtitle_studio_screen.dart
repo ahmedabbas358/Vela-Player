@@ -712,7 +712,7 @@ class _SubtitleStudioScreenState extends ConsumerState<SubtitleStudioScreen>
             icon: const Icon(Icons.key_rounded),
             label: const Text('إدارة مفاتيح مواقع الترجمة وإضافة Stremio من الإعدادات'),
             onPressed: () =>
-                ref.read(mainShellTabProvider.notifier).state = 4,
+                ref.read(mainShellTabProvider.notifier).state = 3,
           ),
         ],
       ],

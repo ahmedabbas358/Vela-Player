@@ -1,9 +1,23 @@
 import 'dart:async';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:player/player.dart';
+
+/// Raw video frame returned by libmpv `screenshot(format: null)` (BGRA bytes).
+class RawVideoFrame {
+  final Uint8List bgraBytes;
+  final int width;
+  final int height;
+
+  const RawVideoFrame({
+    required this.bgraBytes,
+    required this.width,
+    required this.height,
+  });
+}
 
 class PlayerStateData {
   final bool isPlaying;
@@ -19,6 +33,7 @@ class PlayerStateData {
   final String? audioCodec;
   final String? videoCodec;
   final double volume; // 0.0 to 200.0 (values > 100.0 represent Audio Boost)
+  final bool isMuted;
   final double playbackRate;
   final bool isSpeedBoosted;
   final String? currentMediaTitle;
@@ -29,6 +44,8 @@ class PlayerStateData {
   final SubtitleTrack? selectedSubtitleTrack;
   final DecoderMode decoderMode;
   final VideoAspectMode aspectMode;
+  final double zoomScale; // 0.5 .. 4.0 (MX Player pinch-to-zoom)
+  final Offset panOffset;
   final EqualizerPreset equalizerPreset;
   final List<double> equalizerGains;
   final bool isNightMode;
@@ -51,6 +68,7 @@ class PlayerStateData {
     this.audioCodec,
     this.videoCodec,
     this.volume = 100.0,
+    this.isMuted = false,
     this.playbackRate = 1.0,
     this.isSpeedBoosted = false,
     this.currentMediaTitle,
@@ -61,6 +79,8 @@ class PlayerStateData {
     this.selectedSubtitleTrack,
     this.decoderMode = DecoderMode.hw,
     this.aspectMode = VideoAspectMode.fit,
+    this.zoomScale = 1.0,
+    this.panOffset = Offset.zero,
     this.equalizerPreset = EqualizerPreset.flat,
     this.equalizerGains = const [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     this.isNightMode = false,
@@ -94,6 +114,7 @@ class PlayerStateData {
     String? audioCodec,
     String? videoCodec,
     double? volume,
+    bool? isMuted,
     double? playbackRate,
     bool? isSpeedBoosted,
     String? currentMediaTitle,
@@ -104,6 +125,8 @@ class PlayerStateData {
     SubtitleTrack? selectedSubtitleTrack,
     DecoderMode? decoderMode,
     VideoAspectMode? aspectMode,
+    double? zoomScale,
+    Offset? panOffset,
     EqualizerPreset? equalizerPreset,
     List<double>? equalizerGains,
     bool? isNightMode,
@@ -126,6 +149,7 @@ class PlayerStateData {
       audioCodec: audioCodec ?? this.audioCodec,
       videoCodec: videoCodec ?? this.videoCodec,
       volume: volume ?? this.volume,
+      isMuted: isMuted ?? this.isMuted,
       playbackRate: playbackRate ?? this.playbackRate,
       isSpeedBoosted: isSpeedBoosted ?? this.isSpeedBoosted,
       currentMediaTitle: currentMediaTitle ?? this.currentMediaTitle,
@@ -138,6 +162,8 @@ class PlayerStateData {
           selectedSubtitleTrack ?? this.selectedSubtitleTrack,
       decoderMode: decoderMode ?? this.decoderMode,
       aspectMode: aspectMode ?? this.aspectMode,
+      zoomScale: zoomScale ?? this.zoomScale,
+      panOffset: panOffset ?? this.panOffset,
       equalizerPreset: equalizerPreset ?? this.equalizerPreset,
       equalizerGains: equalizerGains ?? this.equalizerGains,
       isNightMode: isNightMode ?? this.isNightMode,
@@ -330,14 +356,73 @@ class PlayerService extends ChangeNotifier {
     await seek(_state.position + delta);
   }
 
+  double _preMuteVolume = 100.0;
+
   /// Volume control supporting 0% to 200% Audio Boost via mpv soft preamp + limiter.
   Future<void> setVolume(double volume) async {
     final clamped = volume.clamp(0.0, 200.0);
-    _state = _state.copyWith(volume: clamped);
+    if (clamped > 0.0) _preMuteVolume = clamped;
+    _state = _state.copyWith(volume: clamped, isMuted: clamped == 0.0);
     notifyListeners();
 
     await player.setVolume(clamped.clamp(0.0, 100.0));
     await _applyAudioFilters();
+  }
+
+  Future<void> toggleMute() async {
+    if (_state.isMuted || _state.volume == 0.0) {
+      await setVolume(_preMuteVolume > 0.0 ? _preMuteVolume : 100.0);
+    } else {
+      _preMuteVolume = _state.volume;
+      _state = _state.copyWith(volume: 0.0, isMuted: true);
+      notifyListeners();
+      await player.setVolume(0.0);
+      await _applyAudioFilters();
+    }
+  }
+
+  void setZoomPan(double scale, Offset pan) {
+    final nextScale = scale.clamp(0.5, 4.0);
+    _state = _state.copyWith(
+      zoomScale: nextScale,
+      panOffset: nextScale <= 1.02 ? Offset.zero : pan,
+    );
+    notifyListeners();
+  }
+
+  void resetZoomPan() {
+    if (_state.zoomScale == 1.0 && _state.panOffset == Offset.zero) return;
+    _state = _state.copyWith(zoomScale: 1.0, panOffset: Offset.zero);
+    notifyListeners();
+  }
+
+  /// Captures a raw BGRA video frame from libmpv (zero JPEG encoding overhead)
+  /// for real-time speaking-character hair/eye ML analysis.
+  Future<RawVideoFrame?> captureRawBgraFrame() async {
+    try {
+      final w = _state.videoWidth;
+      final h = _state.videoHeight;
+      if (w == null || h == null || w <= 0 || h <= 0) return null;
+      final raw = await player.screenshot(
+        format: null,
+        includeLibassSubtitles: false,
+      );
+      if (raw == null || raw.length < w * h * 4) return null;
+      return RawVideoFrame(bgraBytes: raw, width: w, height: h);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> capturePngScreenshot() async {
+    try {
+      return await player.screenshot(
+        format: 'image/png',
+        includeLibassSubtitles: false,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> setPlaybackRate(double rate) async {
@@ -378,7 +463,11 @@ class PlayerService extends ChangeNotifier {
   }
 
   void setAspectMode(VideoAspectMode mode) {
-    _state = _state.copyWith(aspectMode: mode);
+    _state = _state.copyWith(
+      aspectMode: mode,
+      zoomScale: 1.0,
+      panOffset: Offset.zero,
+    );
     notifyListeners();
   }
 

@@ -9,14 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants/app_colors.dart';
 import 'core/preferences/app_preferences.dart';
 import 'core/preferences/settings_provider.dart';
-import 'features/home/presentation/home_screen.dart';
 import 'features/home/presentation/onboarding_sheet.dart';
-import 'features/library/presentation/screens/netflix_style_library_screen.dart';
-import 'features/player/presentation/player_hub_screen.dart';
+import 'features/library/presentation/screens/mx_folders_screen.dart';
+import 'features/network/presentation/screens/network_hub_screen.dart';
 import 'features/settings/presentation/settings_screen.dart';
 import 'features/subtitles/presentation/subtitle_studio_screen.dart';
 
-/// Shared navigation tab index (0: Home, 1: Library, 2: Player, 3: Studio, 4: Settings).
+/// Shared navigation tab index (0: Folders, 1: Network, 2: Studio, 3: Settings).
 final mainShellTabProvider = StateProvider<int>((ref) => 0);
 
 /// Optional initial sub-tab when jumping directly into Subtitle Studio.
@@ -53,6 +52,13 @@ class VelaPlayerApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
+    final isAmoled = settings.themeVariant == 'amoled';
+    final isLight = settings.themeVariant == 'light';
+
+    final darkBg = isAmoled ? const Color(0xFF000000) : AppColors.background;
+    final darkSurface = isAmoled ? const Color(0xFF050608) : AppColors.surface;
+    final darkCard = isAmoled ? const Color(0xFF0C0E13) : AppColors.surfaceVariant;
+
     final baseDark = ThemeData.dark(useMaterial3: true);
     TextTheme textTheme;
     try {
@@ -61,10 +67,17 @@ class VelaPlayerApp extends ConsumerWidget {
       textTheme = baseDark.textTheme;
     }
 
+    TextTheme lightTextTheme;
+    try {
+      lightTextTheme = GoogleFonts.cairoTextTheme(ThemeData.light().textTheme);
+    } catch (_) {
+      lightTextTheme = ThemeData.light().textTheme;
+    }
+
     return MaterialApp(
-      title: 'Vela Player — مشغل الوسائط واستوديو الترجمة الذكي',
+      title: 'Vela Player — MX Engine & AI ColorNet',
       debugShowCheckedModeBanner: false,
-      themeMode: settings.darkMode ? ThemeMode.dark : ThemeMode.light,
+      themeMode: isLight ? ThemeMode.light : ThemeMode.dark,
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
@@ -74,7 +87,7 @@ class VelaPlayerApp extends ConsumerWidget {
           surface: Color(0xFFFFFFFF),
           error: AppColors.error,
         ),
-        textTheme: GoogleFonts.cairoTextTheme(ThemeData.light().textTheme),
+        textTheme: lightTextTheme,
         appBarTheme: const AppBarTheme(
           backgroundColor: Color(0xFFFFFFFF),
           foregroundColor: Color(0xFF0F172A),
@@ -84,11 +97,11 @@ class VelaPlayerApp extends ConsumerWidget {
       darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: AppColors.background,
-        colorScheme: const ColorScheme.dark(
+        scaffoldBackgroundColor: darkBg,
+        colorScheme: ColorScheme.dark(
           primary: AppColors.primary,
           secondary: AppColors.accent,
-          surface: AppColors.surface,
+          surface: darkSurface,
           error: AppColors.error,
           onPrimary: Colors.white,
           onSecondary: Colors.black,
@@ -98,15 +111,15 @@ class VelaPlayerApp extends ConsumerWidget {
           bodyColor: AppColors.textPrimary,
           displayColor: AppColors.textPrimary,
         ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: AppColors.surface,
+        appBarTheme: AppBarTheme(
+          backgroundColor: darkSurface,
           foregroundColor: AppColors.textPrimary,
           elevation: 0,
           scrolledUnderElevation: 0,
           centerTitle: false,
         ),
         cardTheme: CardThemeData(
-          color: AppColors.surfaceVariant,
+          color: darkCard,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -123,7 +136,7 @@ class VelaPlayerApp extends ConsumerWidget {
           ),
         ),
         dialogTheme: DialogThemeData(
-          backgroundColor: AppColors.surface,
+          backgroundColor: darkSurface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: AppColors.glassBorder),
@@ -165,7 +178,7 @@ class VelaPlayerApp extends ConsumerWidget {
   }
 }
 
-/// Main 5-destination navigation shell: Home | Library | Player | Studio | Settings
+/// Main 4-destination MX Player navigation shell: Folders | Network | Studio | Settings
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
 
@@ -175,9 +188,8 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   static const List<Widget> _screens = [
-    HomeScreen(),
-    NetflixStyleLibraryScreen(),
-    PlayerHubScreen(),
+    MxFoldersScreen(),
+    NetworkHubScreen(),
     SubtitleStudioScreen(),
     SettingsScreen(),
   ];
@@ -192,18 +204,20 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final currentIndex = ref.watch(mainShellTabProvider);
+    final currentIndex = ref.watch(mainShellTabProvider).clamp(0, _screens.length - 1);
+    final isAmoled = ref.watch(appSettingsProvider).themeVariant == 'amoled';
+    final barSurface = isAmoled ? const Color(0xFF000000) : AppColors.surface;
 
     return Scaffold(
       body: IndexedStack(index: currentIndex, children: _screens),
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.hairline, width: 1)),
+        decoration: BoxDecoration(
+          color: barSurface,
+          border: const Border(top: BorderSide(color: AppColors.hairline, width: 1)),
         ),
         child: NavigationBar(
-          height: 68,
-          backgroundColor: AppColors.surface,
+          height: 64,
+          backgroundColor: barSurface,
           indicatorColor: AppColors.primary.withValues(alpha: 0.24),
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           selectedIndex: currentIndex,
@@ -212,53 +226,23 @@ class _MainShellState extends ConsumerState<MainShell> {
           },
           destinations: const [
             NavigationDestination(
-              icon: Icon(Icons.home_outlined, color: AppColors.textSecondary),
-              selectedIcon:
-                  Icon(Icons.home_rounded, color: AppColors.accent),
-              label: 'الرئيسية',
+              icon: Icon(Icons.folder_outlined, color: AppColors.textSecondary),
+              selectedIcon: Icon(Icons.folder_rounded, color: AppColors.accent),
+              label: 'المجلدات',
             ),
             NavigationDestination(
-              icon: Icon(
-                Icons.video_library_outlined,
-                color: AppColors.textSecondary,
-              ),
-              selectedIcon: Icon(
-                Icons.video_library_rounded,
-                color: AppColors.accent,
-              ),
-              label: 'المكتبة',
+              icon: Icon(Icons.hub_outlined, color: AppColors.textSecondary),
+              selectedIcon: Icon(Icons.hub_rounded, color: AppColors.accent),
+              label: 'الشبكة',
             ),
             NavigationDestination(
-              icon: Icon(
-                Icons.play_circle_outline_rounded,
-                color: AppColors.textSecondary,
-              ),
-              selectedIcon: Icon(
-                Icons.play_circle_filled_rounded,
-                color: AppColors.accent,
-              ),
-              label: 'المشغل',
-            ),
-            NavigationDestination(
-              icon: Icon(
-                Icons.subtitles_outlined,
-                color: AppColors.textSecondary,
-              ),
-              selectedIcon: Icon(
-                Icons.subtitles_rounded,
-                color: AppColors.accent,
-              ),
+              icon: Icon(Icons.subtitles_outlined, color: AppColors.textSecondary),
+              selectedIcon: Icon(Icons.subtitles_rounded, color: AppColors.accent),
               label: 'الاستوديو',
             ),
             NavigationDestination(
-              icon: Icon(
-                Icons.settings_outlined,
-                color: AppColors.textSecondary,
-              ),
-              selectedIcon: Icon(
-                Icons.settings_rounded,
-                color: AppColors.accent,
-              ),
+              icon: Icon(Icons.settings_outlined, color: AppColors.textSecondary),
+              selectedIcon: Icon(Icons.settings_rounded, color: AppColors.accent),
               label: 'الإعدادات',
             ),
           ],

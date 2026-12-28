@@ -1,3 +1,4 @@
+export 'ml/vela_color_net.dart';
 export 'models/ai_job_request.dart';
 export 'models/character_palette.dart';
 export 'ocr/burned_in_subtitle_ocr.dart';
@@ -5,6 +6,8 @@ export 'stt/speech_to_subtitle_service.dart';
 export 'styling/character_color_extractor.dart';
 export 'styling/character_styling_studio.dart';
 export 'styling/readability_guard.dart';
+export 'styling/realtime_character_color_controller.dart';
+export 'styling/realtime_speaker_vision_analyzer.dart';
 export 'translation/context_aware_translation_engine.dart';
 export 'translation/subtitle_translator_service.dart';
 export 'translation/translation_models.dart';

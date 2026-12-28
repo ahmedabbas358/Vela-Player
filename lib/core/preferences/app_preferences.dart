@@ -46,6 +46,20 @@ class AppPreferences {
   static const _keyTranslationEmail = 'vela_translation_email';
   static const _keyTranslationGlossary = 'vela_translation_glossary';
   static const _keyTranslationTargetLang = 'vela_translation_target_lang';
+  static const _keyRealtimeColoring = 'vela_realtime_coloring_v1';
+  static const _keyMxViewMode = 'vela_mx_view_mode';
+  static const _keyMxLayoutMode = 'vela_mx_layout_mode';
+  static const _keyMxSortField = 'vela_mx_sort_field';
+  static const _keyMxSortAscending = 'vela_mx_sort_ascending';
+  static const _keyAutoPlayNext = 'vela_auto_play_next_episode';
+  static const _keyBackgroundPlay = 'vela_background_play_enabled';
+  static const _keyDoubleTapSeekSec = 'vela_double_tap_seek_sec';
+  static const _keyPinchZoomEnabled = 'vela_pinch_zoom_enabled';
+  static const _keySubtitleGestures = 'vela_subtitle_gestures_enabled';
+  static const _keyRememberBrightness = 'vela_remember_brightness';
+  static const _keyLastBrightness = 'vela_last_brightness';
+  static const _keyThemeVariant = 'vela_theme_variant';
+  static const _keyCustomScanFolders = 'vela_custom_scan_folders';
 
   // ─── Subtitle Style & Custom Presets ───
 
@@ -328,6 +342,80 @@ class AppPreferences {
     }
   }
 
+  // ─── Real-Time AI Character Coloring Config ───
+
+  RealtimeColoringConfig loadRealtimeColoringConfig() {
+    final raw = _prefs.getString(_keyRealtimeColoring);
+    if (raw == null || raw.isEmpty) return const RealtimeColoringConfig();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return RealtimeColoringConfig.fromJson(decoded);
+      }
+    } catch (_) {}
+    return const RealtimeColoringConfig();
+  }
+
+  Future<void> saveRealtimeColoringConfig(RealtimeColoringConfig config) =>
+      _prefs.setString(_keyRealtimeColoring, jsonEncode(config.toJson()));
+
+  // ─── MX Player Browser, Controls & Theme Preferences ───
+
+  String get mxViewMode => _prefs.getString(_keyMxViewMode) ?? 'folders';
+  Future<void> setMxViewMode(String value) =>
+      _prefs.setString(_keyMxViewMode, value);
+
+  String get mxLayoutMode => _prefs.getString(_keyMxLayoutMode) ?? 'list';
+  Future<void> setMxLayoutMode(String value) =>
+      _prefs.setString(_keyMxLayoutMode, value);
+
+  String get mxSortField => _prefs.getString(_keyMxSortField) ?? 'name';
+  Future<void> setMxSortField(String value) =>
+      _prefs.setString(_keyMxSortField, value);
+
+  bool get mxSortAscending => _prefs.getBool(_keyMxSortAscending) ?? true;
+  Future<void> setMxSortAscending(bool value) =>
+      _prefs.setBool(_keyMxSortAscending, value);
+
+  bool get autoPlayNextEpisode => _prefs.getBool(_keyAutoPlayNext) ?? true;
+  Future<void> setAutoPlayNextEpisode(bool value) =>
+      _prefs.setBool(_keyAutoPlayNext, value);
+
+  bool get backgroundPlayEnabled => _prefs.getBool(_keyBackgroundPlay) ?? false;
+  Future<void> setBackgroundPlayEnabled(bool value) =>
+      _prefs.setBool(_keyBackgroundPlay, value);
+
+  int get doubleTapSeekSeconds => _prefs.getInt(_keyDoubleTapSeekSec) ?? 10;
+  Future<void> setDoubleTapSeekSeconds(int value) =>
+      _prefs.setInt(_keyDoubleTapSeekSec, value.clamp(5, 60));
+
+  bool get pinchZoomEnabled => _prefs.getBool(_keyPinchZoomEnabled) ?? true;
+  Future<void> setPinchZoomEnabled(bool value) =>
+      _prefs.setBool(_keyPinchZoomEnabled, value);
+
+  bool get subtitleGesturesEnabled =>
+      _prefs.getBool(_keySubtitleGestures) ?? true;
+  Future<void> setSubtitleGesturesEnabled(bool value) =>
+      _prefs.setBool(_keySubtitleGestures, value);
+
+  bool get rememberBrightness => _prefs.getBool(_keyRememberBrightness) ?? true;
+  Future<void> setRememberBrightness(bool value) =>
+      _prefs.setBool(_keyRememberBrightness, value);
+
+  double get lastBrightness => _prefs.getDouble(_keyLastBrightness) ?? 0.7;
+  Future<void> setLastBrightness(double value) =>
+      _prefs.setDouble(_keyLastBrightness, value.clamp(0.05, 1.0));
+
+  String get themeVariant =>
+      _prefs.getString(_keyThemeVariant) ?? (darkMode ? 'dark' : 'light');
+  Future<void> setThemeVariant(String value) =>
+      _prefs.setString(_keyThemeVariant, value);
+
+  List<String> get customScanFolders =>
+      _prefs.getStringList(_keyCustomScanFolders) ?? const [];
+  Future<void> setCustomScanFolders(List<String> folders) =>
+      _prefs.setStringList(_keyCustomScanFolders, folders);
+
   Future<void> resetAllSettings() async {
     final keysToClear = [
       _keyStyleConfig,
@@ -350,6 +438,18 @@ class AppPreferences {
       _keyGestureVolume,
       _keyGestureBrightness,
       _keyDarkMode,
+      _keyRealtimeColoring,
+      _keyMxViewMode,
+      _keyMxLayoutMode,
+      _keyMxSortField,
+      _keyMxSortAscending,
+      _keyAutoPlayNext,
+      _keyBackgroundPlay,
+      _keyDoubleTapSeekSec,
+      _keyPinchZoomEnabled,
+      _keySubtitleGestures,
+      _keyRememberBrightness,
+      _keyThemeVariant,
     ];
     for (final k in keysToClear) {
       await _prefs.remove(k);

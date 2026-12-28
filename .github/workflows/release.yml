@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Release version (e.g. 2026.1.0)'
+        description: 'Release version (e.g. 2026.2.0)'
         required: true
-        default: '2026.1.0'
+        default: '2026.2.0'
       release_notes:
         description: 'Changelog / Release notes'
         required: false
-        default: 'Vela Player v2026.1.0 — Complete re-engineering release: 100% free (zero subscriptions), Character-Adaptive Subtitles (eye/hair CIE-L*a*b* extraction), 13 subtitle providers, 35-language translator, upgraded libmpv player, and new brand identity.'
+        default: 'Vela Player v2026.2.0 — Zero-upload real-time speaking-character subtitle coloring powered by VelaColorNet (trained on 1,849 strictly colored classic fansub ASS/SSA styles from 6 repos / 14,040 pairs; 98.76% 5-fold CV WCAG AA, 95.05% held-out WCAG AA, 6.16° Hue Error, 97.26% strategy accuracy), active-speaker mouth-motion & hair/eye pigment extraction, complete live control panel, and full MX Player parity (folder browser, list/grid/sort/drawer, 6-category settings, Dark/AMOLED/Light themes, native Android brightness/PiP/storage controls, HW/HW+/SW decoder switcher, unified touch gestures with pinch zoom/pan & 200% boost, Kids Lock, subtitle gestures, playlist auto-next, PNG screenshot).'
 
 permissions:
   contents: write
@@ -89,7 +89,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.1.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -170,7 +170,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.1.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -231,7 +231,7 @@ jobs:
         run: |
           VERSION="${{ github.ref_name }}"
           if [[ "$VERSION" != v* ]]; then
-            VERSION="v${{ github.event.inputs.version_name || '2026.1.0' }}"
+            VERSION="v${{ github.event.inputs.version_name || '2026.2.0' }}"
           fi
           CLEAN_VERSION="${VERSION#v}"
           RUN_NUM="${{ github.run_number }}"
@@ -318,7 +318,7 @@ jobs:
             - **Checksums**: `SHA256SUMS.txt`
 
             ### ✨ Highlights
-            ${{ github.event.inputs.release_notes || 'Complete re-engineering release with Character-Adaptive Subtitles (CIE-L*a*b* eye/hair extraction + heterochromia support), 19 Arabic/Latin fonts, smart WCAG AAA contrast adaptation, 13 subtitle providers, 35-language translator, upgraded libmpv player, dark/light themes, and zero subscriptions.' }}
+            ${{ github.event.inputs.release_notes || 'Zero-upload real-time speaking-character subtitle coloring powered by VelaColorNet (trained on 1,849 strictly colored classic fansub ASS/SSA styles from 6 repos / 14,040 pairs; 98.76% 5-fold CV WCAG AA, 95.05% held-out WCAG AA, 6.16° Hue Error, 97.26% strategy accuracy), active-speaker mouth-motion & hair/eye pigment extraction, complete live control panel, and full MX Player parity (folder browser, list/grid/sort/drawer, 6-category settings, Dark/AMOLED/Light themes, native Android brightness/PiP/storage controls, HW/HW+/SW decoder switcher, unified touch gestures with pinch zoom/pan & 200% boost, Kids Lock, subtitle gestures, playlist auto-next, PNG screenshot).' }}
           files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

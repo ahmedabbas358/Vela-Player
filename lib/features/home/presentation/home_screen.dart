@@ -134,7 +134,7 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
                   child: const Text(
-                    'v2026.1.0 • مجاني 100%',
+                    'v2026.2.0 • مجاني 100%',
                     style: TextStyle(
                       color: AppColors.success,
                       fontSize: 11,
@@ -236,7 +236,7 @@ class HomeScreen extends ConsumerWidget {
                       color: AppColors.violet,
                       onTap: () {
                         ref.read(studioInitialTabProvider.notifier).state = 2;
-                        ref.read(mainShellTabProvider.notifier).state = 3;
+                        ref.read(mainShellTabProvider.notifier).state = 2;
                       },
                     ),
                     _actionCard(
@@ -246,7 +246,7 @@ class HomeScreen extends ConsumerWidget {
                       color: AppColors.accentNeon,
                       onTap: () {
                         ref.read(studioInitialTabProvider.notifier).state = 3;
-                        ref.read(mainShellTabProvider.notifier).state = 3;
+                        ref.read(mainShellTabProvider.notifier).state = 2;
                       },
                     ),
                   ],
@@ -354,7 +354,7 @@ class HomeScreen extends ConsumerWidget {
                       trailing: TextButton(
                         onPressed: () {
                           ref.read(studioInitialTabProvider.notifier).state = 0;
-                          ref.read(mainShellTabProvider.notifier).state = 3;
+                          ref.read(mainShellTabProvider.notifier).state = 2;
                         },
                         child: const Text('فتح'),
                       ),

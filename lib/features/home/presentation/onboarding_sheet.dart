@@ -49,7 +49,7 @@ class OnboardingSheet extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             const Text(
-              'مرحباً بك في Vela Player v2026.1.0',
+              'مرحباً بك في Vela Player v2026.2.0',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
             ),
@@ -61,14 +61,14 @@ class OnboardingSheet extends StatelessWidget {
             ),
             const SizedBox(height: 20),
             _tip(
-              Icons.face_retouching_natural,
-              'هوية لونية ذكية لكل شخصية',
-              'حلّل ألوان الشعر والعيون من أي صورة أو إطار فيديو مباشر لتلوين الترجمة تلقائياً.',
+              Icons.auto_awesome_rounded,
+              'تلوين لحظي تلقائي حسب الشعر والعين (VelaColorNet AI)',
+              'يعمل فوراً أثناء تشغيل الفيديو بدون رفع أي صور — مُدرّب على أنماط ترجمات ملونة حقيقية مع تحكم كامل.',
             ),
             _tip(
-              Icons.palette_outlined,
-              'تلوين وخطوط وتكيف ذكي WCAG AAA',
-              '19 خطاً، تدرجات لونية، خلفية زجاجية، وموازنة BiDi تلقائية.',
+              Icons.touch_app_rounded,
+              'هندسة وإيماءات MX Player الكاملة',
+              'مجلدات محلية، سطوع/صوت 200%، تقديم بالسحب، تكبير بالقرص، قفل الأطفال، وإيماءات الترجمة المباشرة.',
             ),
             _tip(
               Icons.translate_rounded,

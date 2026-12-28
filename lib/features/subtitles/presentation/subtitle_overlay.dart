@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -6,37 +7,62 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:subtitle_core/subtitle_core.dart';
 
+import '../../../core/ai/realtime_coloring_provider.dart';
 import '../../../core/characters/character_repository.dart';
 import '../../../core/preferences/settings_provider.dart';
 import '../../../core/subtitles/subtitle_providers.dart';
 import 'widgets/subtitle_font_helper.dart';
 
-/// Flagship Character-Adaptive Subtitle Overlay:
-/// - Resolves matching `CharacterProfile` (eye color, hair color, eye+hair blend, custom color,
-///   per-character font family, size scale, weight, italic, outline, background & animation!)
-/// - Respects AI confidence threshold before applying an automatic character identity
-/// - Normalized drag positioning that persists & never jumps on resize
-/// - Per-line auto-BiDi RTL/LTR detection & balanced wrapping
-/// - Rich inline tags (`<i>`, `<b>`, `<u>`, `<font color>`, ASS override tags)
-/// - Dual subtitles (secondary track OR `originalText` from translation)
-/// - Gradient text, crisp multi-layer outline, glow/shadow, 5 background modes incl. Glass Blur
-/// - Smart Readability Guard (WCAG AA/AAA adaptive contrast & scrim)
-/// - Adaptive screen scaling & safe-area HUD dodging
-class SubtitleOverlay extends ConsumerWidget {
+/// Flagship Real-Time AI Character-Adaptive Subtitle Overlay:
+/// - Automatically colors subtitles in real time based on the speaking character's
+///   exact hair/eye pigment via trained VelaColorNet (zero manual image upload!)
+/// - Respects user-locked CharacterProfile overrides first
+/// - Passes REAL live video scene background color to ReadabilityGuard (WCAG AA/AAA)
+/// - Silky 140ms animated color transitions without jarring flicker
+/// - MX Player Subtitle Gestures: vertical drag, horizontal swipe cue-jump, pinch resize!
+class SubtitleOverlay extends ConsumerStatefulWidget {
   final bool enableDrag;
   final bool hudVisible;
+  final void Function(int cueStep)? onSeekSubtitleDelta;
 
   const SubtitleOverlay({
     super.key,
     this.enableDrag = true,
     this.hudVisible = false,
+    this.onSeekSubtitleDelta,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SubtitleOverlay> createState() => _SubtitleOverlayState();
+}
+
+class _SubtitleOverlayState extends ConsumerState<SubtitleOverlay> {
+  double? _pinchStartFontSize;
+  double? _sizeToastValue;
+  double _dragAccumDx = 0.0;
+  double _dragAccumDy = 0.0;
+  Timer? _sizeToastTimer;
+
+  @override
+  void dispose() {
+    _sizeToastTimer?.cancel();
+    super.dispose();
+  }
+
+  void _flashSizeToast(double size) {
+    _sizeToastTimer?.cancel();
+    setState(() => _sizeToastValue = size);
+    _sizeToastTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _sizeToastValue = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final subState = ref.watch(subtitleWorkspaceProvider);
     final characters = ref.watch(characterRepositoryProvider);
     final settings = ref.watch(appSettingsProvider);
+    final rtState = ref.watch(realtimeColoringProvider);
     final cue = subState.activeCue;
     final style = subState.style;
 
@@ -44,7 +70,7 @@ class SubtitleOverlay extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
-    // Match persistent CharacterProfile by speaker tag (or aliases), respecting confidence threshold.
+    // 1. Match explicit / user-locked CharacterProfile first
     CharacterProfile? matchedChar;
     if (style.enableSpeakerAutoColor && cue.speakerName != null) {
       final candidate = ref
@@ -55,15 +81,37 @@ class SubtitleOverlay extends ConsumerWidget {
               candidate.confidence >= settings.aiConfidenceThreshold)) {
         matchedChar = candidate;
       }
-      // Keep reactive dependency on character list updates
       if (characters.isEmpty) matchedChar = null;
     }
+
+    // Also respect a user-locked auto-discovered visual character ID
+    if (matchedChar == null &&
+        rtState.matchedCharacterId != null &&
+        rtState.config.enabled) {
+      for (final c in characters) {
+        if (c.characterId == rtState.matchedCharacterId && c.isLocked) {
+          matchedChar = c;
+          break;
+        }
+      }
+    }
+
+    // 2. Apply Real-Time ML prediction automatically when no locked manual profile overrides it
+    final useLiveMl = rtState.config.enabled &&
+        rtState.hasLivePrediction &&
+        rtState.confidence >= rtState.config.minConfidence &&
+        !(matchedChar?.isLocked ?? false) &&
+        !cue.isSfxOrMusic;
 
     final secondaryText = _resolveSecondaryText(
       primaryCue: cue,
       secondaryCue: subState.activeSecondaryCue,
       style: style,
     );
+
+    final liveSceneBg = useLiveMl || rtState.hasLivePrediction
+        ? Color(rtState.liveSceneBgArgb)
+        : const Color(0xFF141821);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -77,7 +125,7 @@ class SubtitleOverlay extends ConsumerWidget {
         final isTopAligned = cue.alignment != null && cue.alignment! >= 7;
         double yRatio = style.customDragYRatio ??
             (isTopAligned ? 0.14 : style.verticalPosition);
-        if (style.safeAreaHudDodge && hudVisible && !isTopAligned) {
+        if (style.safeAreaHudDodge && widget.hudVisible && !isTopAligned) {
           yRatio = math.min(yRatio, 0.70);
         }
         final xRatio = style.customDragXRatio ?? 0.5;
@@ -87,19 +135,46 @@ class SubtitleOverlay extends ConsumerWidget {
           ((yRatio * 2.0) - 1.0).clamp(-0.92, 0.94),
         );
 
-        final visual = SubtitleCueVisual(
-          primaryText: cue.text,
-          rawFormatting:
-              style.preserveAssInlineStyles ? cue.rawFormatting : null,
-          secondaryText: secondaryText,
-          speakerName: matchedChar?.name ?? cue.speakerName,
-          characterProfile: matchedChar,
-          explicitColorHex: cue.characterColorHex ?? cue.styleColorHex,
-          isSfxOrMusic: cue.isSfxOrMusic,
-          style: style,
-          scaleFactor: scale,
-          maxWidth: w * style.maxWidthRatio,
-          estimatedSceneBg: const Color(0xFF141821),
+        final targetPrimaryColor =
+            useLiveMl ? Color(rtState.livePrimaryArgb) : null;
+        final targetOutlineColor =
+            useLiveMl && rtState.config.coloredOutlineEnabled
+                ? Color(rtState.liveOutlineArgb)
+                : null;
+        final targetGlowColor =
+            useLiveMl ? Color(rtState.liveGlowArgb) : null;
+
+        final visual = TweenAnimationBuilder<Color?>(
+          duration: const Duration(milliseconds: 140),
+          tween: ColorTween(
+            begin: targetPrimaryColor ?? Color(style.textColorArgb),
+            end: targetPrimaryColor ?? Color(style.textColorArgb),
+          ),
+          builder: (context, animatedPrimary, _) {
+            return SubtitleCueVisual(
+              primaryText: cue.text,
+              rawFormatting:
+                  style.preserveAssInlineStyles ? cue.rawFormatting : null,
+              secondaryText: secondaryText,
+              speakerName: matchedChar?.name ??
+                  (useLiveMl ? (cue.speakerName ?? rtState.matchedCharacterName) : cue.speakerName),
+              characterProfile: matchedChar,
+              explicitColorHex: cue.characterColorHex ?? cue.styleColorHex,
+              liveMlPrimaryColor: useLiveMl ? (animatedPrimary ?? targetPrimaryColor) : null,
+              liveMlOutlineColor: targetOutlineColor,
+              liveMlGlowColor: targetGlowColor,
+              liveMlOutlineWidth: useLiveMl ? rtState.liveOutlineWidth : null,
+              liveMlGradientEndColor:
+                  useLiveMl && rtState.liveSecondaryGradientArgb != null
+                      ? Color(rtState.liveSecondaryGradientArgb!)
+                      : null,
+              isSfxOrMusic: cue.isSfxOrMusic,
+              style: style,
+              scaleFactor: scale,
+              maxWidth: w * style.maxWidthRatio,
+              estimatedSceneBg: liveSceneBg,
+            );
+          },
         );
 
         final animStyle = matchedChar?.animationStyle ??
@@ -153,21 +228,60 @@ class SubtitleOverlay extends ConsumerWidget {
               alignment: alignment,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: enableDrag
+                child: widget.enableDrag
                     ? GestureDetector(
-                        onPanUpdate: (details) {
-                          final nextX =
-                              (xRatio + (details.delta.dx / w)).clamp(0.1, 0.9);
-                          final nextY =
-                              (yRatio + (details.delta.dy / h)).clamp(0.08, 0.94);
-                          ref
-                              .read(subtitleWorkspaceProvider.notifier)
-                              .updateStyle(
-                                style.copyWith(
-                                  customDragXRatio: nextX,
-                                  customDragYRatio: nextY,
-                                ),
-                              );
+                        behavior: HitTestBehavior.translucent,
+                        onScaleStart: (_) {
+                          _pinchStartFontSize = style.fontSize;
+                          _dragAccumDx = 0.0;
+                          _dragAccumDy = 0.0;
+                        },
+                        onScaleUpdate: (details) {
+                          if (details.pointerCount >= 2 &&
+                              settings.subtitleGesturesEnabled &&
+                              _pinchStartFontSize != null) {
+                            final nextSize =
+                                (_pinchStartFontSize! * details.scale)
+                                    .clamp(12.0, 48.0);
+                            ref
+                                .read(subtitleWorkspaceProvider.notifier)
+                                .updateStyle(style.copyWith(fontSize: nextSize));
+                            _flashSizeToast(nextSize);
+                          } else if (details.pointerCount == 1) {
+                            _dragAccumDx += details.focalPointDelta.dx;
+                            _dragAccumDy += details.focalPointDelta.dy;
+                            if (_dragAccumDy.abs() >= _dragAccumDx.abs() * 0.8 ||
+                                !settings.subtitleGesturesEnabled ||
+                                widget.onSeekSubtitleDelta == null) {
+                              final nextX =
+                                  (xRatio + (details.focalPointDelta.dx / w))
+                                      .clamp(0.1, 0.9);
+                              final nextY =
+                                  (yRatio + (details.focalPointDelta.dy / h))
+                                      .clamp(0.08, 0.94);
+                              ref
+                                  .read(subtitleWorkspaceProvider.notifier)
+                                  .updateStyle(
+                                    style.copyWith(
+                                      customDragXRatio: nextX,
+                                      customDragYRatio: nextY,
+                                    ),
+                                  );
+                            }
+                          }
+                        },
+                        onScaleEnd: (details) {
+                          if (settings.subtitleGesturesEnabled &&
+                              widget.onSeekSubtitleDelta != null &&
+                              _dragAccumDx.abs() > 42 &&
+                              _dragAccumDx.abs() > _dragAccumDy.abs() * 1.4) {
+                            // Classic MX Player horizontal swipe on subtitle -> next/prev cue
+                            final step = _dragAccumDx < 0 ? 1 : -1;
+                            widget.onSeekSubtitleDelta!(step);
+                          }
+                          _pinchStartFontSize = null;
+                          _dragAccumDx = 0.0;
+                          _dragAccumDy = 0.0;
                         },
                         onDoubleTap: () {
                           ref
@@ -179,6 +293,31 @@ class SubtitleOverlay extends ConsumerWidget {
                     : IgnorePointer(child: animated),
               ),
             ),
+            if (_sizeToastValue != null)
+              IgnorePointer(
+                child: Align(
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black87,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: Text(
+                      'حجم الخط: ${_sizeToastValue!.round()}pt',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -211,6 +350,11 @@ class SubtitleCueVisual extends StatelessWidget {
   final String? speakerName;
   final CharacterProfile? characterProfile;
   final String? explicitColorHex;
+  final Color? liveMlPrimaryColor;
+  final Color? liveMlOutlineColor;
+  final Color? liveMlGlowColor;
+  final double? liveMlOutlineWidth;
+  final Color? liveMlGradientEndColor;
   final bool isSfxOrMusic;
   final SubtitleStyleConfig style;
   final double scaleFactor;
@@ -225,6 +369,11 @@ class SubtitleCueVisual extends StatelessWidget {
     this.speakerName,
     this.characterProfile,
     this.explicitColorHex,
+    this.liveMlPrimaryColor,
+    this.liveMlOutlineColor,
+    this.liveMlGlowColor,
+    this.liveMlOutlineWidth,
+    this.liveMlGradientEndColor,
     this.isSfxOrMusic = false,
     required this.style,
     this.scaleFactor = 1.0,
@@ -254,6 +403,17 @@ class SubtitleCueVisual extends StatelessWidget {
         Color(style.textColorArgb).withValues(alpha: effectiveOpacity);
     if (style.dimSfxCues && isSfxOrMusic) {
       baseColor = Color(style.sfxColorArgb).withValues(alpha: 0.90);
+    } else if (characterProfile != null &&
+        characterProfile!.isLocked &&
+        style.enableSpeakerAutoColor) {
+      final parsedChar = RichTextParser.parseCssColor(
+        characterProfile!.assignedSubtitleColorHex,
+      );
+      if (parsedChar != null) {
+        baseColor = Color(parsedChar).withValues(alpha: effectiveOpacity);
+      }
+    } else if (liveMlPrimaryColor != null) {
+      baseColor = liveMlPrimaryColor!.withValues(alpha: effectiveOpacity);
     } else if (characterProfile != null && style.enableSpeakerAutoColor) {
       final parsedChar = RichTextParser.parseCssColor(
         characterProfile!.assignedSubtitleColorHex,
@@ -274,7 +434,7 @@ class SubtitleCueVisual extends StatelessWidget {
       }
     }
 
-    // 2. Smart Readability Guard (WCAG contrast protection)
+    // 2. Smart Readability Guard (WCAG contrast protection against REAL live scene bg!)
     final guardSpec = style.enableReadabilityGuard
         ? ReadabilityGuard.enforceReadability(
             candidateColorArgb: baseColor.toARGB32(),
@@ -286,14 +446,17 @@ class SubtitleCueVisual extends StatelessWidget {
     final customOutline = characterProfile?.outlineColorHex != null
         ? RichTextParser.parseCssColor(characterProfile!.outlineColorHex!)
         : null;
-    final effectiveOutlineColor = style.enableReadabilityGuard &&
-            guardSpec != null &&
-            guardSpec.needsAdaptiveScrim
-        ? Color(guardSpec.outlineColorArgb)
-        : Color(customOutline ?? style.outlineColorArgb)
-            .withValues(alpha: style.outlineOpacity);
+    final effectiveOutlineColor = liveMlOutlineColor != null
+        ? liveMlOutlineColor!.withValues(alpha: style.outlineOpacity)
+        : (style.enableReadabilityGuard &&
+                guardSpec != null &&
+                guardSpec.needsAdaptiveScrim
+            ? Color(guardSpec.outlineColorArgb)
+            : Color(customOutline ?? style.outlineColorArgb)
+                .withValues(alpha: style.outlineOpacity));
 
-    final baseOutlineW = characterProfile?.outlineWidth ?? style.outlineWidth;
+    final baseOutlineW =
+        liveMlOutlineWidth ?? characterProfile?.outlineWidth ?? style.outlineWidth;
     final effectiveOutlineWidth = style.enableReadabilityGuard &&
             guardSpec != null &&
             guardSpec.needsAdaptiveScrim
@@ -338,10 +501,15 @@ class SubtitleCueVisual extends StatelessWidget {
         : preparedText;
 
     // Optional heterochromia dual-accent gradient when a character has two distinct eye colors!
-    final heteroSecondary = characterProfile?.hasHeterochromia == true &&
-            characterProfile?.colorStrategy == CharacterColorStrategy.eye
-        ? RichTextParser.parseCssColor(characterProfile!.secondaryEyeColorHex!)
-        : null;
+    final heteroSecondary = liveMlGradientEndColor ??
+        (characterProfile?.hasHeterochromia == true &&
+                characterProfile?.colorStrategy == CharacterColorStrategy.eye
+            ? Color(RichTextParser.parseCssColor(
+                    characterProfile!.secondaryEyeColorHex!) ??
+                baseColor.toARGB32())
+            : null);
+
+    final glowColor = liveMlGlowColor ?? Color(style.glowColorArgb);
 
     final contentColumn = Column(
       mainAxisSize: MainAxisSize.min,
@@ -391,10 +559,10 @@ class SubtitleCueVisual extends StatelessWidget {
             fillColor: baseColor,
             outlineColor: effectiveOutlineColor,
             outlineWidth: effectiveOutlineWidth * scaleFactor,
+            glowColor: glowColor,
             textAlign: textAlign,
-            gradientEndColor: heteroSecondary != null
-                ? Color(heteroSecondary)
-                : (style.enableGradientText && !isSfxOrMusic
+            gradientEndColor: heteroSecondary ??
+                (style.enableGradientText && !isSfxOrMusic
                     ? Color(style.gradientEndColorArgb)
                     : null),
           ),
@@ -416,6 +584,7 @@ class SubtitleCueVisual extends StatelessWidget {
               outlineColor: effectiveOutlineColor,
               outlineWidth:
                   math.max(1.2, effectiveOutlineWidth * 0.72) * scaleFactor,
+              glowColor: glowColor,
               textAlign: textAlign,
               gradientEndColor: null,
             ),
@@ -441,6 +610,7 @@ class SubtitleCueVisual extends StatelessWidget {
     required Color fillColor,
     required Color outlineColor,
     required double outlineWidth,
+    required Color glowColor,
     required TextAlign textAlign,
     required Color? gradientEndColor,
   }) {
@@ -510,8 +680,7 @@ class SubtitleCueVisual extends StatelessWidget {
                       shadows: style.glowRadius > 0
                           ? [
                               Shadow(
-                                color: Color(style.glowColorArgb)
-                                    .withValues(alpha: 0.85),
+                                color: glowColor.withValues(alpha: 0.85),
                                 blurRadius: style.glowRadius,
                                 offset: Offset(
                                   style.shadowOffsetX,

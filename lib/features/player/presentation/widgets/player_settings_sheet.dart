@@ -125,31 +125,12 @@ class PlayerSettingsSheet extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    _buildAspectChip(
-                      'ملاءمة الشاشة (Fit)',
-                      VideoAspectMode.fit,
-                      state.aspectMode,
-                    ),
-                    _buildAspectChip(
-                      'ملء الشاشة (Fill)',
-                      VideoAspectMode.fill,
-                      state.aspectMode,
-                    ),
-                    _buildAspectChip(
-                      'الأصلي (1:1)',
-                      VideoAspectMode.original,
-                      state.aspectMode,
-                    ),
-                    _buildAspectChip(
-                      '16:9 عريض',
-                      VideoAspectMode.ratio16x9,
-                      state.aspectMode,
-                    ),
-                    _buildAspectChip(
-                      '21:9 سينمائي',
-                      VideoAspectMode.ratio21x9,
-                      state.aspectMode,
-                    ),
+                    for (final mode in VideoAspectMode.values)
+                      _buildAspectChip(
+                        mode.labelAr,
+                        mode,
+                        state.aspectMode,
+                      ),
                   ],
                 ),
               ),

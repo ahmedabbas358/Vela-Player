@@ -69,7 +69,7 @@ class AppUpdateInfo {
 class AppUpdateService {
   static const String repoOwner = 'ahmedabbas358';
   static const String repoName = 'Vela-Player';
-  static const String currentAppVersion = '2026.1.0';
+  static const String currentAppVersion = '2026.2.0';
 
   static final AppUpdateService instance = AppUpdateService._();
   AppUpdateService._();
